@@ -1,6 +1,6 @@
 {
   "name": "@ctrl/dom-jest-environment",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Jest environment for @ctrl/dom, the fast DOM for testing React components (testEnvironment: \"@ctrl/dom-jest-environment\", or preset: \"@ctrl/dom\").",
   "keywords": [
     "jest",

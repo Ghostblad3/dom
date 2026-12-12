@@ -1,6 +1,6 @@
 {
   "name": "@ctrl/sentry-tests",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "Test runs in Sentry for Vitest and Jest: each test file as a trace with spans for describe blocks, tests, hooks and test functions, failing tests as issues with the page attached, flaky tests as issues. No Sentry SDK.",
   "keywords": [
     "sentry",

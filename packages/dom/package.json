@@ -1,6 +1,6 @@
 {
   "name": "@ctrl/dom",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "A fast DOM for testing React components: a drop-in replacement for jsdom and happy-dom, with Testing Library, user-event and jest-dom built in.",
   "keywords": [
     "dom",
