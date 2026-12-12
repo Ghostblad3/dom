@@ -13,22 +13,24 @@
 //
 // Accessors are plain getter/setter closures over the attribute name: one property definition
 // per IDL attribute at module load, no per-read allocation. Reads use `contentAttr()` and writes
-// `setContentAttr()` / `removeContentAttr()`, which match only null-namespace attributes, as
+// `setAttributeValue()` / `removeAttributeByLocalName()`, which match only null-namespace attributes, as
 // "get an attribute by namespace and local name" requires (setAttribute's qualified-name match,
 // validation and lowercasing are for author-supplied names; the content attribute names here
 // are lowercase literals).
 //
 // Used by every element interface in src/html (including src/html/forms).
 
+import { isAsciiWhitespace } from "../ascii.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import {
   asciiLowercase,
-  isAsciiWhitespace,
+  findAttributeByLocalNameRaw,
   prefixFlag,
   removeAttributeByLocalName,
   setAttributeValue,
 } from "../nodes/attributes.ts";
 import { DOMTokenList } from "../collections/DOMTokenList.ts";
+import { toLong, toUnsignedLong } from "../webidl-convert.ts";
 import { $impl } from "../keys.ts";
 
 type Ctor = { prototype: object };
@@ -39,23 +41,7 @@ const INT_MAX = 2147483647;
 
 /** Value of the null-namespace attribute `localName`, or null. Allocation-free. */
 export function contentAttr(el: NodeImpl, localName: string): string | null {
-  const attrs = el.attrs;
-  if (attrs === null) return null;
-  for (let i = 0; i < attrs.length; i++) {
-    const a = attrs[i];
-    if (a.localName === localName && (a.rare === null || a.rare.ns === null)) return a.value;
-  }
-  return null;
-}
-
-/** https://dom.spec.whatwg.org/#concept-element-attributes-set-value (null namespace). */
-export function setContentAttr(el: NodeImpl, localName: string, value: string, flag?: number): void {
-  setAttributeValue(el, localName, value, flag);
-}
-
-/** https://dom.spec.whatwg.org/#concept-element-attributes-remove-by-namespace (null namespace). */
-export function removeContentAttr(el: NodeImpl, localName: string): void {
-  removeAttributeByLocalName(el, localName);
+  return findAttributeByLocalNameRaw(el, localName)?.value ?? null;
 }
 
 function names(list: string): [idl: string, content: string][] {
@@ -182,7 +168,7 @@ export function nullableStr(C: Ctor, list: string): void {
         return contentAttr(this[$impl], content);
       },
       function (v) {
-        if (v === null || v === undefined) removeContentAttr(this[$impl], content);
+        if (v === null || v === undefined) removeAttributeByLocalName(this[$impl], content);
         else setAttributeValue(this[$impl], content, String(v), flag);
       },
     );
@@ -201,7 +187,7 @@ export function bool(C: Ctor, list: string): void {
       },
       function (v) {
         if (v) setAttributeValue(this[$impl], content, "", flag);
-        else removeContentAttr(this[$impl], content);
+        else removeAttributeByLocalName(this[$impl], content);
       },
     );
   }
@@ -247,10 +233,18 @@ export function long(C: Ctor, list: string, def = 0): void {
         return n >= INT_MIN && n <= INT_MAX ? n : def;
       },
       function (v) {
-        setContentAttr(this[$impl], content, String(Number(v) | 0));
+        setAttributeValue(this[$impl], content, String(toLong(v)));
       },
     );
   }
+}
+
+/** Read a reflected non-negative integer in the signed long range. */
+export function readNonNegativeLong(impl: NodeImpl, name: string, def: number, min = 0): number {
+  const v = contentAttr(impl, name);
+  if (v === null) return def;
+  const n = parseNonNegativeInteger(v);
+  return n >= min && n <= INT_MAX ? n : def;
 }
 
 /** `long` limited to only non-negative numbers (e.g. maxLength). */
@@ -260,15 +254,12 @@ export function nonNegativeLong(C: Ctor, list: string, def = -1): void {
       C,
       idl,
       function () {
-        const v = contentAttr(this[$impl], content);
-        if (v === null) return def;
-        const n = parseNonNegativeInteger(v);
-        return n <= INT_MAX ? n : def;
+        return readNonNegativeLong(this[$impl], content, def);
       },
       function (v) {
-        const n = Number(v) | 0;
+        const n = toLong(v);
         if (n < 0) throw indexSizeError(`The value provided (${n}) is negative.`);
-        setContentAttr(this[$impl], content, String(n));
+        setAttributeValue(this[$impl], content, String(n));
       },
     );
   }
@@ -282,16 +273,13 @@ export function ulong(C: Ctor, list: string, def = 0, positive = false): void {
       C,
       idl,
       function () {
-        const v = contentAttr(this[$impl], content);
-        if (v === null) return def;
-        const n = parseNonNegativeInteger(v);
-        return n >= min && n <= INT_MAX ? n : def;
+        return readNonNegativeLong(this[$impl], content, def, min);
       },
       function (v) {
-        let n = Number(v) >>> 0;
+        let n = toUnsignedLong(v);
         if (positive && n === 0) throw indexSizeError("The value provided is 0, which is not a positive number.");
         if (n > INT_MAX) n = def;
-        setContentAttr(this[$impl], content, String(n));
+        setAttributeValue(this[$impl], content, String(n));
       },
     );
   }
@@ -310,9 +298,9 @@ export function clampedUlong(C: Ctor, idl: string, content: string, def: number,
       return n < min ? min : n > max ? max : n;
     },
     function (v) {
-      let n = Number(v) >>> 0;
+      let n = toUnsignedLong(v);
       if (n > INT_MAX) n = def;
-      setContentAttr(this[$impl], content, String(n));
+      setAttributeValue(this[$impl], content, String(n));
     },
   );
 }
@@ -351,8 +339,8 @@ export function enumerated(C: Ctor, list: string, spec: EnumSpec): void {
         return map.get(asciiLowercase(v)) ?? invalid;
       },
       function (v) {
-        if (nullable && (v === null || v === undefined)) removeContentAttr(this[$impl], content);
-        else setContentAttr(this[$impl], content, String(v));
+        if (nullable && (v === null || v === undefined)) removeAttributeByLocalName(this[$impl], content);
+        else setAttributeValue(this[$impl], content, String(v));
       },
     );
   }
@@ -396,7 +384,7 @@ export function tokenList(C: Ctor, idl: string, content: string, supported: read
       return list;
     },
     function (v) {
-      setContentAttr(this[$impl], content, String(v));
+      setAttributeValue(this[$impl], content, String(v));
     },
   );
 }

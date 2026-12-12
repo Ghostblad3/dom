@@ -8,15 +8,9 @@
 // (string identity/equality check, no version stamps needed). For `class` the cache reuses the
 // element's `NodeImpl.classes` split when it has no duplicates.
 
+import { isAsciiWhitespace } from "../ascii.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
-import {
-  attr,
-  classTokens,
-  isAsciiWhitespace,
-  removeAttribute,
-  setAttribute,
-  splitOnAsciiWhitespace,
-} from "../nodes/attributes.ts";
+import { attr, classTokens, removeAttribute, setAttribute, splitOnAsciiWhitespace } from "../nodes/attributes.ts";
 import { ensureIndexGetters, indexGetterTable, type IndexGetterTable } from "./indexed.ts";
 import { defineCollectionIterator } from "./iterator.ts";
 

@@ -14,8 +14,7 @@
 //
 // Measured against a `switch` interpreter over the same Test arrays (1000-element form, Node
 // 26): closures matched 1.1-4x faster (e.g. `input` 1.8 vs 8.1 µs, `.row.r3 > input[type=text]`
-// 11 vs 21 µs per 1000 elements) and compiled ~2x faster, so the interpreter (`matchTest`) is
-// only kept for the rare featureless-shadow-host path.
+// 11 vs 21 µs per 1000 elements) and compiled ~2x faster.
 
 import {
   DOCUMENT_NODE,
@@ -30,14 +29,8 @@ import {
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import type { Document } from "../nodes/Document.ts";
 import { nextInTree, shadowRootImpl } from "../nodes/traverse.ts";
-import {
-  attr,
-  classTokens,
-  asciiLowercase,
-  isAsciiWhitespace,
-  prefixFlag,
-  syncStyleAttribute,
-} from "../nodes/attributes.ts";
+import { attr, classTokens, asciiLowercase, prefixFlag, syncStyleAttribute } from "../nodes/attributes.ts";
+import { hasAsciiWhitespace, isAsciiWhitespace } from "../ascii.ts";
 import { tagId } from "../nodes/tags.ts";
 import {
   type Complex,
@@ -615,13 +608,8 @@ function compileAttribute(s: Simple, info: CompileInfo): Test {
   else t.valueCase = HTML_CASE_INSENSITIVE_ATTRS.has(t.lower) ? VC_HTML : VC_SENSITIVE;
   // Matchers that can never match (https://drafts.csswg.org/selectors-4/#attribute-substrings).
   if ((s.op === OP_PREFIX || s.op === OP_SUFFIX || s.op === OP_SUBSTRING) && s.value === "") return new Test(O_NEVER);
-  if (s.op === OP_INCLUDES && (s.value === "" || hasWhitespace(s.value))) return new Test(O_NEVER);
+  if (s.op === OP_INCLUDES && (s.value === "" || hasAsciiWhitespace(s.value))) return new Test(O_NEVER);
   return t;
-}
-
-function hasWhitespace(s: string): boolean {
-  for (let i = 0; i < s.length; i++) if (isAsciiWhitespace(s.charCodeAt(i))) return true;
-  return false;
 }
 
 function compilePseudoClass(s: Simple, info: CompileInfo): Test | null {
@@ -844,13 +832,13 @@ export function endStateDeps(prev: StateDeps | boolean | null): StateDeps | null
 export function stateDepsHold(d: StateDeps): boolean {
   const savedOn = depOn;
   depOn = false;
-  let ok = matchTest(d.t0, d.el0) === d.r0;
+  let ok = matchVolatile(d.t0, d.el0) === d.r0;
   if (ok && d.tests !== null) {
     const tests = d.tests;
     const els = d.els!;
     const results = d.results!;
     for (let i = 0; i < tests.length; i++) {
-      if (matchTest(tests[i], els[i]) !== results[i]) {
+      if (matchVolatile(tests[i], els[i]) !== results[i]) {
         ok = false;
         break;
       }
@@ -1033,6 +1021,7 @@ function tagDispatch(items: CComplex[]): Matcher | null {
 }
 
 function testFn(t: Test): Matcher {
+  if (t.volatileTest) return (el) => matchVolatile(t, el);
   switch (t.op) {
     case O_TYPE: {
       const lower = t.lower;
@@ -1051,7 +1040,6 @@ function testFn(t: Test): Matcher {
       return (el) => {
         const tokens = classTokens(el);
         for (let i = 0; i < tokens.length; i++) if (tokens[i] === name) return true;
-        // Quirks-mode fallback without matchTest's second scan of the tokens.
         return tokens.length !== 0 && isQuirks(el.doc) && quirksClassMatch(tokens, t.lower);
       };
     }
@@ -1067,8 +1055,7 @@ function testFn(t: Test): Matcher {
       return (el) => el.ns === ns;
     }
     case O_PREDICATE:
-      // Volatile predicates go through matchTest, which logs them for StateDeps.
-      return t.volatileTest ? (el) => matchTest(t, el) : t.fn!;
+      return t.fn!;
     case O_IS:
       return compiledList(t.list!);
     case O_NOT: {
@@ -1084,12 +1071,23 @@ function testFn(t: Test): Matcher {
     case O_NTH_OF_TYPE:
     case O_NTH_LAST_OF_TYPE:
       return (el) => matchNth(t, el);
+    case O_EMPTY:
+      return isEmpty;
+    case O_ROOT:
+      return (el) => el.parent?.type === DOCUMENT_NODE;
     case O_SCOPE:
       return (el) => el === scopeEl;
-    case O_NEVER:
+    case O_LANG:
+      return (el) => matchesLang(el, t.args);
+    case O_HOST:
+    case O_HOST_FN:
+    case O_HOST_CONTEXT:
+      return (el) => matchHost(t, el);
+    case O_HEADING:
+      return (el) => matchHeading(el, t.args);
+    default:
       return NEVER;
   }
-  return (el) => matchTest(t, el);
 }
 
 function includesToken(v: string, want: string): boolean {
@@ -1314,7 +1312,8 @@ function hostStep(cx: CComplex, left: number, p: NodeImpl): boolean {
   if (host === null) return false;
   const saved = hostEl;
   hostEl = host;
-  const r = matchCompound(cx.comps[left], host) && (cx.leading === C_NONE || relatesToAnchor(cx.leading, host));
+  const r =
+    featurelessCompound(cx.comps[left], host) === 1 && (cx.leading === C_NONE || relatesToAnchor(cx.leading, host));
   hostEl = saved;
   return r;
 }
@@ -1338,17 +1337,6 @@ function relatesToAnchor(rel: number, el: NodeImpl): boolean {
       return false;
   }
   return false;
-}
-
-function matchCompound(tests: Test[], el: NodeImpl): boolean {
-  if (hostEl !== null && el === hostEl) return matchFeatureless(tests, el);
-  for (let i = 0; i < tests.length; i++) if (!matchTest(tests[i], el)) return false;
-  return true;
-}
-
-/** A featureless host matches only :host / :host() / :host-context() (and logical combinations of them). */
-function matchFeatureless(tests: Test[], el: NodeImpl): boolean {
-  return featurelessCompound(tests, el) === 1;
 }
 
 /**
@@ -1400,7 +1388,7 @@ function featurelessCompound(tests: Test[], el: NodeImpl): number {
       case O_HOST_FN:
       case O_HOST_CONTEXT:
         anchored = true;
-        if (r === 1 && !matchTest(t, el)) r = 0;
+        if (r === 1 && !matchHost(t, el)) r = 0;
         break;
       case O_HAS: {
         // :host:has(...) looks into the host's shadow tree (its descendants in that context).
@@ -1429,7 +1417,7 @@ function featurelessCompound(tests: Test[], el: NodeImpl): number {
   return anchored ? r : F_DISALLOWED;
 }
 
-function isQuirks(doc: Document): boolean {
+export function isQuirks(doc: Document): boolean {
   return doc[$mode] === "quirks";
 }
 
@@ -1439,96 +1427,44 @@ function quirksClassMatch(tokens: readonly string[], lower: string): boolean {
   return false;
 }
 
-function matchTest(t: Test, el: NodeImpl): boolean {
-  switch (t.op) {
-    case O_TYPE:
-      if ((el.flags & F_HTML) !== 0 ? el.name !== t.lower : el.name !== t.name) return false;
-      return !t.nsCheck || el.ns === t.ns;
-    case O_CLASS: {
-      const tokens = classTokens(el);
-      const name = t.name;
-      for (let i = 0; i < tokens.length; i++) if (tokens[i] === name) return true;
-      return tokens.length !== 0 && isQuirks(el.doc) && quirksClassMatch(tokens, t.lower);
-    }
-    case O_ID:
-      if (el.id === t.name) return true;
-      return el.id !== "" && isQuirks(el.doc) && asciiLowercase(el.id) === t.lower;
-    case O_ATTR:
-      return matchAttribute(t, el);
-    case O_UNIVERSAL_NS:
-      return el.ns === t.ns;
-    case O_PREDICATE: {
-      const r = t.fn!(el);
-      if (depOn && t.volatileTest) logDep(t, el, r);
-      return r;
-    }
-    case O_IS:
-      return matchList(t.list!, el);
-    case O_NOT:
-      return !matchList(t.list!, el);
-    case O_HAS:
-      return matchHas(t.list!, el);
-    case O_NTH_CHILD:
-    case O_NTH_LAST_CHILD:
-    case O_NTH_OF_TYPE:
-    case O_NTH_LAST_OF_TYPE:
-      return matchNth(t, el);
-    case O_EMPTY:
-      for (let c = el.first; c !== null; c = c.next) {
-        if (c.type === ELEMENT_NODE) return false;
-        if ((c.type === TEXT_NODE || c.type === CDATA_SECTION_NODE) && c.data.length !== 0) return false;
-      }
-      return true;
-    case O_ROOT: {
-      const p = el.parent;
-      return p !== null && p.type === DOCUMENT_NODE;
-    }
-    case O_SCOPE:
-      return el === scopeEl;
-    case O_LANG:
-      return matchesLang(el, t.args);
-    case O_DIR: {
-      const r = directionality(el) === t.a;
-      if (depOn) logDep(t, el, r);
-      return r;
-    }
-    case O_STATE: {
-      const r = customState(el, t.name);
-      if (depOn) logDep(t, el, r);
-      return r;
-    }
-    case O_HOST:
-      return hostEl !== null && el === hostEl;
-    case O_HOST_FN: {
-      if (hostEl === null || el !== hostEl) return false;
-      const saved = hostEl;
-      hostEl = null;
-      const r = matchList(t.list!, el);
-      hostEl = saved;
-      return r;
-    }
-    case O_HOST_CONTEXT: {
-      if (hostEl === null || el !== hostEl) return false;
-      const saved = hostEl;
-      hostEl = null;
-      let r = false;
-      for (let n: NodeImpl | null = el; n !== null && !r; n = parentOrHost(n)) {
-        if (n.type === ELEMENT_NODE && matchList(t.list!, n)) r = true;
-      }
-      hostEl = saved;
-      return r;
-    }
-    case O_HEADING: {
-      const level = headingLevel(el);
-      if (level === 0) return false;
-      const args = t.args;
-      if (args.length === 0) return true;
-      for (let i = 0; i < args.length; i++) if (Number(args[i]) === level) return true;
-      return false;
-    }
-    case O_NEVER:
-      return false;
+/** Only these three kinds of tests are recorded and rechecked by StateDeps. */
+function matchVolatile(t: Test, el: NodeImpl): boolean {
+  let result: boolean;
+  if (t.op === O_PREDICATE) result = t.fn!(el);
+  else if (t.op === O_DIR) result = directionality(el) === t.a;
+  else result = customState(el, t.name);
+  if (depOn) logDep(t, el, result);
+  return result;
+}
+
+function isEmpty(el: NodeImpl): boolean {
+  for (let c = el.first; c !== null; c = c.next) {
+    if (c.type === ELEMENT_NODE) return false;
+    if ((c.type === TEXT_NODE || c.type === CDATA_SECTION_NODE) && c.data.length !== 0) return false;
   }
+  return true;
+}
+
+function matchHost(t: Test, el: NodeImpl): boolean {
+  if (el !== hostEl) return false;
+  if (t.op === O_HOST) return true;
+  // The argument matches the host as an ordinary element. :host-context also tries its ancestors.
+  hostEl = null;
+  let matches = matchList(t.list!, el);
+  if (t.op === O_HOST_CONTEXT) {
+    for (let n = parentOrHost(el); !matches && n !== null; n = parentOrHost(n)) {
+      if (n.type === ELEMENT_NODE) matches = matchList(t.list!, n);
+    }
+  }
+  hostEl = el;
+  return matches;
+}
+
+function matchHeading(el: NodeImpl, args: string[]): boolean {
+  const level = headingLevel(el);
+  if (level === 0) return false;
+  if (args.length === 0) return true;
+  for (let i = 0; i < args.length; i++) if (Number(args[i]) === level) return true;
   return false;
 }
 
@@ -1942,6 +1878,5 @@ export function compileClassWithPseudo(
 
 /** Predicate-only matcher for a `compileClassWithPseudo` selector when the class key was already matched by bucketing. */
 export function classPseudoKeyedFn(cx: CComplex): Matcher {
-  const pt = cx.comps[0][1];
-  return pt.volatileTest ? (el) => matchTest(pt, el) : pt.fn!;
+  return testFn(cx.comps[0][1]);
 }

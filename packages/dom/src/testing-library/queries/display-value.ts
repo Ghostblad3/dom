@@ -10,7 +10,7 @@ import {
   T,
   type NodeImpl,
 } from "@ctrl/dom/internal";
-import { wrapAllByQueryWithSuggestion, buildQueries, type GetErrorFunction } from "../query-helpers.ts";
+import { buildSimpleQueries } from "../query-helpers.ts";
 import { checkContainerType, implOf, NO_OPTIONS } from "../helpers.ts";
 import { resolveNormalizer, textMatcher, type Matcher, type MatcherOptions } from "../matches.ts";
 import { getNodeTextImpl } from "../get-node-text.ts";
@@ -51,19 +51,14 @@ function queryAllByDisplayValue(
   return out;
 }
 
-const getMultipleError: GetErrorFunction<[unknown]> = (c, value) =>
-  `Found multiple elements with the display value: ${value}.`;
-const getMissingError: GetErrorFunction<[unknown]> = (c, value) =>
-  `Unable to find an element with the display value: ${value}.`;
-
-const queryAllByDisplayValueWithSuggestions = wrapAllByQueryWithSuggestion(
-  queryAllByDisplayValue,
-  queryAllByDisplayValue.name,
-  "queryAll",
-);
-
-const [queryByDisplayValue, getAllByDisplayValue, getByDisplayValue, findAllByDisplayValue, findByDisplayValue] =
-  buildQueries(queryAllByDisplayValue, getMultipleError, getMissingError);
+const [
+  queryByDisplayValue,
+  getAllByDisplayValue,
+  getByDisplayValue,
+  findAllByDisplayValue,
+  findByDisplayValue,
+  queryAllByDisplayValueWithSuggestions,
+] = buildSimpleQueries(queryAllByDisplayValue, (value) => `with the display value: ${value}.`);
 
 export {
   queryByDisplayValue,

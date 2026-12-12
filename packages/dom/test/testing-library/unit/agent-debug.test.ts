@@ -189,6 +189,14 @@ describe("query errors under CTRL_DOM_DEBUG=aria", () => {
     expect(message).toContain('- strong: "$42.00"  # similar text in <strong>');
   });
 
+  test("getByText reports only the deepest split matches in each sibling subtree", () => {
+    process.env.CTRL_DOM_DEBUG = "aria";
+    const container = ctrlDom("<section> <p>Order <b>placed</b></p></section>".repeat(2));
+    const message = messageOf(() => ours.getByText(container, "Order placed"));
+    expect(message.match(/text split across child elements of <p>/g)).toHaveLength(2);
+    expect(message).not.toContain("text split across child elements of <section>");
+  });
+
   test("getByLabelText lists the form controls with their names and placeholder-only fields", () => {
     process.env.CTRL_DOM_DEBUG = "aria";
     const message = messageOf(() => ours.getByLabelText(ctrlDom(), "Coupon"));

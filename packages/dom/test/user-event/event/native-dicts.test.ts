@@ -38,6 +38,27 @@ beforeEach(() => {
 })
 const eventInit = {bubbles: true, cancelable: true, composed: true}
 
+test('only mouse and pointer events read layout coordinates', () => {
+  const target = window.document.body as never
+  let reads = 0
+  const init = {
+    key: 'a',
+    data: 'a',
+    button: 0,
+    get pageX() {
+      reads++
+      return 17
+    },
+  }
+  createEvent('keydown', target, init)
+  createEvent('input', target, init)
+  expect(reads).toBe(0)
+  for (const type of ['mousedown', 'pointerdown'] as const) {
+    const event = createEvent(type, target, init)
+    expect(event.pageX).toBe(17)
+  }
+})
+
 /** The members a constructor reads from its init dictionary. */
 function membersRead(Ctor: Ctor): string[] {
   const read = new Set<string>()

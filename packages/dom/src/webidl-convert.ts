@@ -4,6 +4,8 @@
 // The integer types are JavaScript's own bitwise conversions: ToInt32/ToUint32 truncate, wrap and
 // turn NaN and the infinities into 0, which is ConvertToInt without [Clamp] or [EnforceRange].
 
+import { argumentsRequired } from "./webidl-runtime.ts";
+
 /** https://webidl.spec.whatwg.org/#es-DOMString */
 export function toDOMString(v: unknown): string {
   if (typeof v === "string") return v;
@@ -23,13 +25,10 @@ export function toDouble(v: unknown, what: string): number {
  * (https://drafts.csswg.org/cssom-view/#extensions-to-the-document-interface): both required, both finite.
  */
 export function checkPointArguments(method: string, iface: string, given: number, x: unknown, y: unknown): void {
-  if (given < 2) {
-    throw new TypeError(
-      `Failed to execute '${method}' on '${iface}': 2 arguments required, but only ${given} present.`,
-    );
-  }
-  toDouble(x, `Failed to execute '${method}' on '${iface}': The provided double value`);
-  toDouble(y, `Failed to execute '${method}' on '${iface}': The provided double value`);
+  if (given < 2) argumentsRequired(method, iface, 2, given);
+  const what = `Failed to execute '${method}' on '${iface}': The provided double value`;
+  toDouble(x, what);
+  toDouble(y, what);
 }
 
 /** https://webidl.spec.whatwg.org/#es-float */

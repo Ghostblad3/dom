@@ -8,7 +8,8 @@ import { F_HTML, firstElementChild, nextElementInTree, T, type NodeImpl } from "
 import { wrapAllByQueryWithSuggestion, buildQueries, type GetErrorFunction } from "../query-helpers.ts";
 import { checkContainerType, implOf, NO_OPTIONS } from "../helpers.ts";
 import { makeNormalizer, resolveNormalizer, textMatcher, type Matcher } from "../matches.ts";
-import { getNodeTextImpl } from "../get-node-text.ts";
+import { repeatedValues } from "../query-values.ts";
+import { getNodeTextImpl, isButtonLikeInput } from "../get-node-text.ts";
 import { getConfig } from "../config.ts";
 import { envDebugFormat } from "../agent-debug.ts";
 import { textCandidates } from "../candidates.ts";
@@ -35,6 +36,11 @@ function isScriptOrStyle(n: NodeImpl): boolean {
   return name === "script" || name === "style";
 }
 
+// Button-like inputs read a potentially overridden value getter on every query.
+const repeatedText = repeatedValues((el) =>
+  isScriptOrStyle(el) ? "" : isButtonLikeInput(el) ? null : getNodeTextImpl(el),
+);
+
 function queryAllByText(
   container: any,
   text: Matcher,
@@ -56,6 +62,7 @@ function queryAllByText(
     // results differ only if a matcher or normalizer edits the tree (docs/deviations.md).
     const out: any[] = [];
     if (includeRoot && !isScriptOrStyle(root) && match(getNodeTextImpl(root), root.node)) out.push(root.node);
+    if (typeof text === "string" && text !== "" && !normalizer && repeatedText(root, match, out)) return out;
     for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
       if (!isScriptOrStyle(n) && match(getNodeTextImpl(n), n.node)) out.push(n.node);
     }

@@ -2,8 +2,10 @@
 // readers used by internal algorithms, event firing and string utilities. IDL attribute
 // reflection itself uses src/html/reflect.ts.
 
+import { trimAscii } from "../../ascii.ts";
+import { toUnsignedLong } from "../../webidl-convert.ts";
 import type { NodeImpl } from "../../nodes/NodeImpl.ts";
-import { contentAttr, parseNonNegativeInteger } from "../reflect.ts";
+import { contentAttr, readNonNegativeLong } from "../reflect.ts";
 import { Event, setTrusted } from "../../events/Event.ts";
 import { dispatch } from "../../events/dispatch.ts";
 import { setAttribute } from "../../nodes/attributes.ts";
@@ -11,22 +13,6 @@ import type { EventTarget } from "../../events/EventTarget.ts";
 import { $impl } from "../../keys.ts";
 
 const INT_MAX = 2147483647;
-
-/** Read a `long` limited to only non-negative numbers (maxlength/minlength); `def` when absent/invalid. */
-export function readNonNegativeLong(impl: NodeImpl, name: string, def: number): number {
-  const v = contentAttr(impl, name);
-  if (v === null) return def;
-  const n = parseNonNegativeInteger(v);
-  return n <= INT_MAX ? n : def;
-}
-
-/** Read an `unsigned long` limited to only positive numbers (with fallback). */
-export function readPositiveUnsigned(impl: NodeImpl, name: string, def: number): number {
-  const v = contentAttr(impl, name);
-  if (v === null) return def;
-  const n = parseNonNegativeInteger(v);
-  return n >= 1 && n <= INT_MAX ? n : def;
-}
 
 /**
  * Reflect `unsigned long` attributes "limited to only positive numbers with fallback"
@@ -36,7 +22,7 @@ export function readPositiveUnsigned(impl: NodeImpl, name: string, def: number):
 export function positiveWithFallback(C: { prototype: object }, idl: string, content: string, def: number): void {
   Object.defineProperty(C.prototype, idl, {
     get(this: { [$impl]: NodeImpl }) {
-      return readPositiveUnsigned(this[$impl], content, def);
+      return readNonNegativeLong(this[$impl], content, def, 1);
     },
     set(this: { [$impl]: NodeImpl }, v: unknown) {
       const n = toUnsignedLong(v);
@@ -59,13 +45,6 @@ export function installDefaults(C: { prototype: object }, members: object): void
   }
 }
 
-/** WebIDL `unsigned long` conversion. */
-export function toUnsignedLong(value: unknown): number {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  return Math.trunc(n) >>> 0;
-}
-
 /**
  * URL reflection for `action`/`formAction`: the attribute resolved against the base URL, or the
  * document URL when the attribute is missing or empty
@@ -80,27 +59,14 @@ export function reflectActionURL(impl: NodeImpl, name: string): string {
 
 // --- strings ------------------------------------------------------------------------------
 
-export function isWS(c: number): boolean {
-  return c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d;
-}
-
 /** https://infra.spec.whatwg.org/#strip-newlines — returns the input when there is nothing to strip. */
 export function stripNewlines(s: string): string {
   return s.includes("\n") || s.includes("\r") ? s.replace(/[\r\n]/g, "") : s;
 }
 
-/** https://infra.spec.whatwg.org/#strip-leading-and-trailing-ascii-whitespace */
-export function trimASCII(s: string): string {
-  let start = 0;
-  let end = s.length;
-  while (start < end && isWS(s.charCodeAt(start))) start++;
-  while (end > start && isWS(s.charCodeAt(end - 1))) end--;
-  return start === 0 && end === s.length ? s : s.slice(start, end);
-}
-
 /** https://infra.spec.whatwg.org/#strip-and-collapse-ascii-whitespace */
 export function stripAndCollapseWS(s: string): string {
-  return trimASCII(s).replace(/[\t\n\f\r ]+/g, " ");
+  return trimAscii(s).replace(/[\t\n\f\r ]+/g, " ");
 }
 
 /** https://infra.spec.whatwg.org/#normalize-newlines */

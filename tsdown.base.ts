@@ -34,7 +34,7 @@ export const baseConfig: UserConfig = {
   dts: { generator: "oxc", tsconfig: buildTsconfig },
   deps: { neverBundle: [/^(?!src\/)[^./]/] },
   minify: true,
-  // @ctrl/dom runs four builds into one dist/. tsdown's default hashes a chunk's module ids, which
+  // @ctrl/dom runs several builds into one dist/. tsdown's default hashes a chunk's module ids, which
   // gives every build's rolldown runtime chunk the same name whatever helpers it holds.
   hash: "content",
   cjsDefault: false,

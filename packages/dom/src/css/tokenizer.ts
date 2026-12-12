@@ -10,6 +10,7 @@
 // lazily: CR, CRLF and FF count as one newline wherever newlines matter, and U+0000 /
 // surrogates are replaced with U+FFFD only in decoded token values.
 
+import { isAsciiWhitespace } from "../ascii.ts";
 import { asciiLowercase } from "../nodes/attributes.ts";
 
 export const TK_EOF = 0;
@@ -42,10 +43,6 @@ const REPLACEMENT = "�";
 
 function isNewline(c: number): boolean {
   return c === 0x0a || c === 0x0d || c === 0x0c;
-}
-
-export function isWhitespace(c: number): boolean {
-  return c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d || c === 0x0c;
 }
 
 function isDigit(c: number): boolean {
@@ -180,7 +177,7 @@ export class CSSTokenizer {
       }
       const w = this.code(this.pos);
       if (w === 0x0d && this.code(this.pos + 1) === 0x0a) this.pos += 2;
-      else if (isWhitespace(w)) this.pos++;
+      else if (isAsciiWhitespace(w)) this.pos++;
       if (v === 0 || (v >= 0xd800 && v <= 0xdfff) || v > 0x10ffff) return REPLACEMENT;
       return String.fromCodePoint(v);
     }
@@ -343,7 +340,7 @@ export class CSSTokenizer {
 
   /** https://drafts.csswg.org/css-syntax-3/#consume-url-token — `this.pos` is past "url(". */
   consumeUrl(): number {
-    while (isWhitespace(this.code(this.pos))) this.pos++;
+    while (isAsciiWhitespace(this.code(this.pos))) this.pos++;
     let out = "";
     while (true) {
       if (this.pos >= this.len) {
@@ -356,8 +353,8 @@ export class CSSTokenizer {
         this.value = out;
         return TK_URL;
       }
-      if (isWhitespace(c)) {
-        while (isWhitespace(this.code(this.pos))) this.pos++;
+      if (isAsciiWhitespace(c)) {
+        while (isAsciiWhitespace(this.code(this.pos))) this.pos++;
         const n = this.code(this.pos);
         if (n === 0x29) {
           this.pos++;
@@ -400,9 +397,9 @@ export class CSSTokenizer {
       if (name.length === 3 && asciiLower3(name) === "url") {
         // Look past whitespace for a quote: url("x") is a function token.
         let p = this.pos;
-        while (isWhitespace(this.code(p)) && isWhitespace(this.code(p + 1))) p++;
+        while (isAsciiWhitespace(this.code(p)) && isAsciiWhitespace(this.code(p + 1))) p++;
         const q = this.code(p);
-        const q2 = isWhitespace(q) ? this.code(p + 1) : q;
+        const q2 = isAsciiWhitespace(q) ? this.code(p + 1) : q;
         // The skipped whitespace is left for a following whitespace token (no observable difference).
         if (q2 === 0x22 || q2 === 0x27) return TK_FUNCTION;
         return this.consumeUrl();
@@ -436,9 +433,9 @@ export class CSSTokenizer {
   consumeToken(): number {
     if (this.pos >= this.len) return TK_EOF;
     const c = this.src.charCodeAt(this.pos);
-    if (isWhitespace(c)) {
+    if (isAsciiWhitespace(c)) {
       this.pos++;
-      while (isWhitespace(this.code(this.pos))) this.pos++;
+      while (isAsciiWhitespace(this.code(this.pos))) this.pos++;
       return TK_WHITESPACE;
     }
     switch (c) {

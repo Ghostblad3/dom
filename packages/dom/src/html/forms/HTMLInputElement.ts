@@ -11,6 +11,8 @@
 // activation, reset) therefore write the fields directly and never go through `this.value =` /
 // `this.checked =`, so React's tracker sees the change and fires onChange.
 
+import { trimAscii } from "../../ascii.ts";
+import { toUnsignedLong } from "../../webidl-convert.ts";
 import { HTMLElement } from "../HTMLElement.ts";
 import { installAutocomplete } from "./autofill.ts";
 import type { Document } from "../../nodes/Document.ts";
@@ -23,16 +25,8 @@ import { T } from "../../nodes/tags.ts";
 import { attr, setAttribute } from "../../nodes/attributes.ts";
 import { isInclusiveAncestor, nextElementInTree, treeRoot } from "../../nodes/traverse.ts";
 import { connectingRoot } from "../../nodes/tree.ts";
-import {
-  fireEvent,
-  installDefaults,
-  readNonNegativeLong,
-  reflectActionURL,
-  stripNewlines,
-  toUnsignedLong,
-  trimASCII,
-} from "./common.ts";
-import { bool, enumerated, nonNegativeLong, str, ulong, url } from "../reflect.ts";
+import { fireEvent, installDefaults, reflectActionURL, stripNewlines } from "./common.ts";
+import { bool, enumerated, nonNegativeLong, readNonNegativeLong, str, ulong, url } from "../reflect.ts";
 import {
   I_BUTTON,
   I_CHECKBOX,
@@ -177,13 +171,13 @@ export function sanitizeValue(type: number, value: string, impl: NodeImpl): stri
     case I_PASSWORD:
       return stripNewlines(value);
     case I_URL:
-      return trimASCII(stripNewlines(value));
+      return trimAscii(stripNewlines(value));
     case I_EMAIL: {
-      if (attr(impl, "multiple") === null) return trimASCII(stripNewlines(value));
+      if (attr(impl, "multiple") === null) return trimAscii(stripNewlines(value));
       // Split on commas, strip leading/trailing whitespace from each, join with ",".
-      if (value.indexOf(",") === -1) return trimASCII(stripNewlines(value));
+      if (value.indexOf(",") === -1) return trimAscii(stripNewlines(value));
       const parts = value.split(",");
-      for (let i = 0; i < parts.length; i++) parts[i] = trimASCII(stripNewlines(parts[i]));
+      for (let i = 0; i < parts.length; i++) parts[i] = trimAscii(stripNewlines(parts[i]));
       return parts.join(",");
     }
     case I_NUMBER:
@@ -487,19 +481,20 @@ export class HTMLInputElement extends HTMLElement {
 
   /** Value-mode setter steps (script assignment): https://html.spec.whatwg.org/#dom-input-value-value */
   _setValueFromAPI(type: number, value: string): void {
+    const ctrl = this[$control];
     const old = this._currentValue(type);
     this[$impl].doc[$version]++;
-    this[$control].value = sanitizeValue(type, value, this[$impl]);
-    this[$control].dirtyValue = true;
-    this[$control].userEdited = false;
-    this[$control].badInput = false;
-    this[$control].uiValue = null;
-    if (this[$control].value !== old) {
+    ctrl.value = sanitizeValue(type, value, this[$impl]);
+    ctrl.dirtyValue = true;
+    ctrl.userEdited = false;
+    ctrl.badInput = false;
+    ctrl.uiValue = null;
+    if (ctrl.value !== old) {
       // Move the text entry cursor to the end, unselecting, direction none.
-      const len = this[$control].value.length;
-      this[$control].selStart = len;
-      this[$control].selEnd = len;
-      this[$control].selDir = "none";
+      const len = ctrl.value.length;
+      ctrl.selStart = len;
+      ctrl.selEnd = len;
+      ctrl.selDir = "none";
     }
   }
 
@@ -939,14 +934,15 @@ export class HTMLInputElement extends HTMLElement {
 
   /** https://html.spec.whatwg.org/#the-input-element:concept-form-reset-control */
   _reset(): void {
+    const ctrl = this[$control];
     if (this[$userValidity]) this[$userValidity] = false;
-    this[$control].dirtyValue = false;
-    this[$control].dirtyChecked = false;
-    this[$control].userEdited = false;
-    this[$control].badInput = false;
-    this[$control].uiValue = null;
-    this[$control].value = "";
-    this[$control].files = null;
+    ctrl.dirtyValue = false;
+    ctrl.dirtyChecked = false;
+    ctrl.userEdited = false;
+    ctrl.badInput = false;
+    ctrl.uiValue = null;
+    ctrl.value = "";
+    ctrl.files = null;
     this._setCheckedness(attr(this[$impl], "checked") !== null, false);
   }
 
@@ -957,50 +953,35 @@ export class HTMLInputElement extends HTMLElement {
     value: string | null,
     namespace: string | null,
   ): void {
-    if (localName === "popover" || this[$impl].doc[$customSeen])
+    const impl = this[$impl];
+    if (localName === "popover" || impl.doc[$customSeen])
       super._attributeChangedSteps(localName, oldValue, value, namespace);
     if (namespace !== null) return;
     switch (localName) {
       case "type": {
-        const oldType = inputTypeFromAttr(oldValue);
         const newType = inputTypeFromAttr(value);
         this[$control].type = newType;
-        if (oldType !== newType) {
-          const impl = this[$impl];
-          if ((impl.flags & F_CONNECTED) !== 0) {
-            const name = attr(impl, "name");
-            reindexRadio(impl, radioKey(oldType, name), radioKey(newType, name));
-          }
-          this._typeChange(oldType, newType);
-        }
+        if (oldValue === value) return;
+        const oldType = inputTypeFromAttr(oldValue);
+        if (oldType !== newType) this._typeChange(oldType, newType);
         break;
       }
       case "checked":
         // https://html.spec.whatwg.org/#the-input-element:concept-input-checked-dirty-flag-2
         if (!this[$control].dirtyChecked) this._setCheckedness(value !== null, false);
         break;
-      case "name": {
-        const impl = this[$impl];
-        if (inputType(impl) === I_RADIO) {
-          if ((impl.flags & F_CONNECTED) !== 0) {
-            reindexRadio(impl, radioKey(I_RADIO, oldValue), radioKey(I_RADIO, value));
-          }
-          if (this._checkedness()) uncheckOtherRadios(impl);
-        }
-        break;
-      }
+      case "name":
       case "form":
-        if (inputType(this[$impl]) === I_RADIO && this._checkedness()) uncheckOtherRadios(this[$impl]);
+        if (inputType(impl) !== I_RADIO) return;
+        if (localName === "name" && (impl.flags & F_CONNECTED) !== 0) {
+          reindexRadio(impl, oldValue, value);
+        }
+        if (this._checkedness()) uncheckOtherRadios(impl);
         break;
-      case "multiple":
-        // https://html.spec.whatwg.org/#email-state-(type=email): "When the multiple attribute
-        // is set or removed, the user agent must run the value sanitization algorithm."
-        if (this[$control].dirtyValue && inputType(this[$impl]) === I_EMAIL)
-          this[$control].value = sanitizeValue(I_EMAIL, this[$control].value, this[$impl]);
-        break;
-      case "value": {
-        // With the dirty value flag unset the value follows the attribute (derived on read);
-        // keep the selection inside it.
+      case "multiple": {
+        // https://html.spec.whatwg.org/#email-state-(type=email): re-sanitize dirty email values.
+        const ctrl = this[$control];
+        if (ctrl.dirtyValue && inputType(impl) === I_EMAIL) ctrl.value = sanitizeValue(I_EMAIL, ctrl.value, impl);
         break;
       }
     }
@@ -1008,7 +989,11 @@ export class HTMLInputElement extends HTMLElement {
 
   /** https://html.spec.whatwg.org/#input-type-change */
   _typeChange(oldType: number, newType: number): void {
+    const ctrl = this[$control];
     const impl = this[$impl];
+    if ((oldType === I_RADIO || newType === I_RADIO) && (impl.flags & F_CONNECTED) !== 0) {
+      setRadioIndexed(impl, newType === I_RADIO);
+    }
     if (oldType === I_IMAGE || newType === I_IMAGE) impl.doc[$formControlsVersion]++;
     // A hidden input is not labelable.
     if (oldType === I_HIDDEN || newType === I_HIDDEN) impl.doc[$labelsVersion]++;
@@ -1016,33 +1001,26 @@ export class HTMLInputElement extends HTMLElement {
     const newMode = valueMode(newType);
     if (oldMode === MODE_VALUE && (newMode === MODE_DEFAULT || newMode === MODE_DEFAULT_ON)) {
       // Step 1: carry the value over into the value content attribute.
-      const v = this[$control].dirtyValue
-        ? this[$control].value
-        : sanitizeValue(oldType, attr(impl, "value") ?? "", impl);
-      this[$control].dirtyValue = false;
+      const v = this._currentValue(oldType);
+      ctrl.dirtyValue = false;
       if (v !== "") setAttribute(impl, "value", v);
-    } else if (oldMode !== MODE_VALUE && newMode === MODE_VALUE) {
-      // Step 2: value from the content attribute, dirty flag false.
-      this[$control].dirtyValue = false;
-      this[$control].value = "";
-    } else if (oldMode !== MODE_FILENAME && newMode === MODE_FILENAME) {
-      // Step 3.
-      this[$control].dirtyValue = false;
-      this[$control].value = "";
+    } else if (oldMode !== newMode && (newMode === MODE_VALUE || newMode === MODE_FILENAME)) {
+      // Steps 2–3: entering value or filename mode clears the dirty value.
+      ctrl.dirtyValue = false;
+      ctrl.value = "";
     }
-    if (oldMode === MODE_FILENAME && newMode !== MODE_FILENAME) this[$control].files = null;
+    if (oldMode === MODE_FILENAME && newMode !== MODE_FILENAME) ctrl.files = null;
     // Step 5: radio group membership changed.
     if (newType === I_RADIO && this._checkedness()) uncheckOtherRadios(impl);
     // Step 6: value sanitization.
-    if (newMode === MODE_VALUE && this[$control].dirtyValue)
-      this[$control].value = sanitizeValue(newType, this[$control].value, impl);
-    this[$control].uiValue = null;
-    this[$control].badInput = false;
+    if (newMode === MODE_VALUE && ctrl.dirtyValue) ctrl.value = sanitizeValue(newType, ctrl.value, impl);
+    ctrl.uiValue = null;
+    ctrl.badInput = false;
     // Step 7: selection becomes applicable → reset it.
     if (!supportsSelectionType(oldType) && supportsSelectionType(newType)) {
-      this[$control].selStart = 0;
-      this[$control].selEnd = 0;
-      this[$control].selDir = "none";
+      ctrl.selStart = 0;
+      ctrl.selEnd = 0;
+      ctrl.selDir = "none";
     }
   }
 
@@ -1051,14 +1029,14 @@ export class HTMLInputElement extends HTMLElement {
     if (this[$impl].doc[$customSeen]) super._connectedSteps();
     const impl = this[$impl];
     if (inputType(impl) !== I_RADIO) return;
-    reindexRadio(impl, null, radioKey(I_RADIO, attr(impl, "name")));
+    setRadioIndexed(impl, true);
     if (this._checkedness()) radioInserted(impl);
   }
 
   override _disconnectedSteps(): void {
     super._disconnectedSteps();
     const impl = this[$impl];
-    if (inputType(impl) === I_RADIO) reindexRadio(impl, radioKey(I_RADIO, attr(impl, "name")), null);
+    if (inputType(impl) === I_RADIO) setRadioIndexed(impl, false);
   }
 
   /** https://html.spec.whatwg.org/#the-input-element:concept-node-clone-ext */
@@ -1239,16 +1217,17 @@ export function inSameRadioGroup(a: NodeImpl, b: NodeImpl): boolean {
 // connected and disconnected steps and its `name` and `type` attribute change steps. A connected
 // radio's group is found there; only a disconnected one walks its (detached) tree.
 
-/** An input's key in Document[$radios]: its name when it is a radio with a non-empty one. */
-function radioKey(type: number, name: string | null): string | null {
-  return type === I_RADIO && name !== null && name !== "" ? name : null;
+/** A connection or type change adds or removes the radio under its current name. */
+function setRadioIndexed(el: NodeImpl, indexed: boolean): void {
+  const name = attr(el, "name");
+  reindexRadio(el, indexed ? null : name, indexed ? name : null);
 }
 
 /** A connected input's key in Document[$radios] changed from `from` to `to`. */
 function reindexRadio(el: NodeImpl, from: string | null, to: string | null): void {
   if (from === to) return;
-  if (from !== null) radioIndexRemove(el.doc[$radios]!, from, el);
-  if (to !== null) radioIndexAdd((el.doc[$radios] ??= new Map()), to, el);
+  if (from) radioIndexRemove(el.doc[$radios]!, from, el);
+  if (to) radioIndexAdd((el.doc[$radios] ??= new Map()), to, el);
 }
 
 /**

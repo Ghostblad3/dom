@@ -38,75 +38,54 @@ function createEvent_(
     throw new Error(`Unable to fire a "${eventName}" event - please provide a DOM element.`);
   }
   const eventInit = { ...defaultInit, ...init };
-  const { target: { value, files, ...targetProperties } = {} as any } = eventInit;
-  if (value !== undefined) {
-    setNativeValue(node, value);
-  }
-  if (files !== undefined) {
-    // input.files is a read-only property so this is not allowed:
-    // input.files = [file]
-    // so we have to use this workaround to set the property
-    Object.defineProperty(node, "files", {
-      configurable: true,
-      enumerable: true,
-      writable: true,
-      value: files,
-    });
-  }
-  Object.assign(node, targetProperties);
+  // Most events have no target overrides. Only copy target properties when supplied.
+  const target = eventInit.target;
+  if (target !== undefined) applyTarget(node, target);
   const window = getWindowFromNode(node);
   const EventConstructor = window[EventType] || window.Event;
-  let event: any;
-  if (typeof EventConstructor === "function") {
-    event = new EventConstructor(eventName, eventInit);
-  } else {
-    // IE11 polyfill from https://developer.mozilla.org/en-US/docs/Web/API/CustomEvent/CustomEvent#Polyfill
-    event = window.document.createEvent(EventType);
-    const { bubbles, cancelable, detail, ...otherInit } = eventInit;
-    event.initEvent(eventName, bubbles, cancelable, detail);
-    Object.keys(otherInit).forEach((eventKey) => {
-      event[eventKey] = otherInit[eventKey];
-    });
-  }
+  const event =
+    typeof EventConstructor === "function"
+      ? new EventConstructor(eventName, eventInit)
+      : legacyEvent(window.document, EventType, eventName, eventInit);
 
-  // DataTransfer is not supported in jsdom: https://github.com/jsdom/jsdom/issues/1568
-  const dataTransferProperties = ["dataTransfer", "clipboardData"];
-  dataTransferProperties.forEach((dataTransferKey) => {
-    const dataTransferValue = eventInit[dataTransferKey];
-    if (typeof dataTransferValue === "object") {
-      if (typeof window.DataTransfer === "function") {
-        Object.defineProperty(event, dataTransferKey, {
-          value: Object.getOwnPropertyNames(dataTransferValue).reduce((acc, propName) => {
-            Object.defineProperty(acc, propName, { value: dataTransferValue[propName] });
-            return acc;
-          }, new window.DataTransfer()),
-        });
-      } else {
-        Object.defineProperty(event, dataTransferKey, {
-          value: dataTransferValue,
-        });
-      }
-    }
-  });
-
+  // Some DOMs lack DataTransfer or ignore it in the event constructor.
+  setTransfer(event, "dataTransfer", eventInit.dataTransfer, window);
+  setTransfer(event, "clipboardData", eventInit.clipboardData, window);
   return event;
 }
 
-// function written after some investigation here:
-// https://github.com/facebook/react/issues/10135#issuecomment-401496776
-function setNativeValue(element: any, value: unknown): void {
-  const { set: valueSetter } = Object.getOwnPropertyDescriptor(element, "value") || {};
-  const prototype = Object.getPrototypeOf(element);
-  const { set: prototypeValueSetter } = Object.getOwnPropertyDescriptor(prototype, "value") || {};
-  if (prototypeValueSetter && valueSetter !== prototypeValueSetter) {
-    prototypeValueSetter.call(element, value);
-  } else {
-    if (valueSetter) {
-      valueSetter.call(element, value);
-    } else {
-      throw new Error("The given element does not have a value setter");
-    }
+function applyTarget(node: any, { value, files, ...properties }: any): void {
+  if (value !== undefined) {
+    // Bypass React's own value tracker when a native prototype setter exists.
+    const own = Object.getOwnPropertyDescriptor(node, "value")?.set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), "value")?.set ?? own;
+    if (!setter) throw new Error("The given element does not have a value setter");
+    setter.call(node, value);
   }
+  if (files !== undefined) {
+    // input.files is read-only in some DOMs.
+    Object.defineProperty(node, "files", { configurable: true, enumerable: true, writable: true, value: files });
+  }
+  Object.assign(node, properties);
+}
+
+function legacyEvent(document: any, type: string, name: string, init: any): any {
+  const event = document.createEvent(type);
+  const { bubbles, cancelable, detail, ...other } = init;
+  event.initEvent(name, bubbles, cancelable, detail);
+  for (const key of Object.keys(other)) event[key] = other[key];
+  return event;
+}
+
+function setTransfer(event: any, key: string, source: any, window: any): void {
+  if (typeof source !== "object") return;
+  let value = source;
+  if (typeof window.DataTransfer === "function") {
+    const names = Object.getOwnPropertyNames(source);
+    value = new window.DataTransfer();
+    for (const name of names) Object.defineProperty(value, name, { value: source[name] });
+  }
+  Object.defineProperty(event, key, { value });
 }
 
 type FireFunction = (element: any, event: any) => boolean;
@@ -125,15 +104,14 @@ Object.defineProperty(createEvent_, "name", { value: "createEvent" });
 export const fireEvent = fireEvent_ as FireFunction & FireObject;
 export const createEvent = createEvent_ as CreateFunction & CreateObject;
 
-Object.keys(eventMap).forEach((key) => {
-  const { EventType, defaultInit } = eventMap[key];
+for (const key of Object.keys(eventMap)) {
+  const options = eventMap[key];
   const eventName = key.toLowerCase();
-
-  createEvent[key] = (node, init) => createEvent(eventName, node, init, { EventType, defaultInit });
+  createEvent[key] = (node, init) => createEvent(eventName, node, init, options);
   fireEvent[key] = (node, init) => fireEvent(node, createEvent[key](node, init));
-});
+}
 
-Object.keys(eventAliasMap).forEach((aliasKey) => {
-  const key = eventAliasMap[aliasKey];
-  fireEvent[aliasKey] = (...args: [any, any?]) => fireEvent[key](...args);
-});
+for (const alias of Object.keys(eventAliasMap)) {
+  const key = eventAliasMap[alias];
+  fireEvent[alias] = (...args: [any, any?]) => fireEvent[key](...args);
+}

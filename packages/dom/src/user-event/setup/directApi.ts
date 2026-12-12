@@ -5,7 +5,7 @@ import type {DataTransfer, Element, File, HTMLElement} from '../dom-types.ts'
 import {type Options} from '../options.ts'
 import {type PointerInput} from '../pointer/index.ts'
 import {type System} from '../system/index.ts'
-import {setupDirect, type UserEventApi} from './setup.ts'
+import {runAction, setupDirect, type UserEventApi} from './setup.ts'
 
 export type DirectOptions = Options & {
   keyboardState?: System
@@ -13,23 +13,23 @@ export type DirectOptions = Options & {
 }
 
 export function clear(element: Element) {
-  return setupDirect().api.clear(element)
+  return runAction(setupDirect(), 'clear', [element])
 }
 
 export function click(element: Element, options: DirectOptions = {}) {
-  return setupDirect(options, element).api.click(element)
+  return runAction(setupDirect(options, element), 'click', [element])
 }
 
 export function copy(options: DirectOptions = {}) {
-  return setupDirect(options).api.copy()
+  return runAction(setupDirect(options), 'copy', [])
 }
 
 export function cut(options: DirectOptions = {}) {
-  return setupDirect(options).api.cut()
+  return runAction(setupDirect(options), 'cut', [])
 }
 
 export function dblClick(element: Element, options: DirectOptions = {}) {
-  return setupDirect(options).api.dblClick(element)
+  return runAction(setupDirect(options), 'dblClick', [element])
 }
 
 export function deselectOptions(
@@ -37,33 +37,35 @@ export function deselectOptions(
   values: HTMLElement | HTMLElement[] | string[] | string,
   options: DirectOptions = {},
 ) {
-  return setupDirect(options).api.deselectOptions(select, values)
+  return runAction(setupDirect(options), 'deselectOptions', [select, values])
 }
 
 export function hover(element: Element, options: DirectOptions = {}) {
-  return setupDirect(options).api.hover(element)
+  return runAction(setupDirect(options), 'hover', [element])
 }
 
 export async function keyboard(text: string, options: DirectOptions = {}) {
-  const {api, system} = setupDirect(options)
+  const instance = setupDirect(options)
 
-  return api.keyboard(text).then(() => system)
+  await runAction(instance, 'keyboard', [text])
+  return instance.system
 }
 
 export async function pointer(
   input: PointerInput,
   options: DirectOptions = {},
 ) {
-  const {api, system} = setupDirect(options)
+  const instance = setupDirect(options)
 
-  return api.pointer(input).then(() => system)
+  await runAction(instance, 'pointer', [input])
+  return instance.system
 }
 
 export function paste(
   clipboardData?: DataTransfer | string,
   options?: DirectOptions,
 ) {
-  return setupDirect(options).api.paste(clipboardData)
+  return runAction(setupDirect(options), 'paste', [clipboardData])
 }
 
 export function selectOptions(
@@ -71,11 +73,11 @@ export function selectOptions(
   values: HTMLElement | HTMLElement[] | string[] | string,
   options: DirectOptions = {},
 ) {
-  return setupDirect(options).api.selectOptions(select, values)
+  return runAction(setupDirect(options), 'selectOptions', [select, values])
 }
 
 export function tripleClick(element: Element, options: DirectOptions = {}) {
-  return setupDirect(options).api.tripleClick(element)
+  return runAction(setupDirect(options), 'tripleClick', [element])
 }
 
 export function type(
@@ -83,14 +85,18 @@ export function type(
   text: string,
   options: DirectOptions & Parameters<UserEventApi['type']>[2] = {},
 ) {
-  return setupDirect(options, element).api.type(element, text, options)
+  return runAction(setupDirect(options, element), 'type', [
+    element,
+    text,
+    options,
+  ])
 }
 
 export function unhover(element: Element, options: DirectOptions = {}) {
-  const {api, system} = setupDirect(options)
-  system.pointer.setMousePosition({target: element})
+  const instance = setupDirect(options)
+  instance.system.pointer.setMousePosition({target: element})
 
-  return api.unhover(element)
+  return runAction(instance, 'unhover', [element])
 }
 
 export function upload(
@@ -98,11 +104,11 @@ export function upload(
   fileOrFiles: File | File[],
   options: DirectOptions = {},
 ) {
-  return setupDirect(options).api.upload(element, fileOrFiles)
+  return runAction(setupDirect(options), 'upload', [element, fileOrFiles])
 }
 
 export function tab(
   options: DirectOptions & Parameters<UserEventApi['tab']>[0] = {},
 ) {
-  return setupDirect().api.tab(options)
+  return runAction(setupDirect(), 'tab', [options])
 }

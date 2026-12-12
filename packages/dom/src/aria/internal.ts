@@ -52,7 +52,7 @@ export { labelsOf, labelMapForTree, inputType, isLabelable } from "./forms.ts";
 export { isDisplayNone, isVisibilityHidden, isDisplayInline } from "./style.ts";
 export { implOf, queryIdRefs } from "./tree.ts";
 
-import { attr, ELEMENT_NODE, F_ROLE_ATTR, T, tagId, type NodeImpl } from "@ctrl/dom/internal";
+import { ELEMENT_NODE, hasAsciiWhitespace, TAG_COUNT, tagId, type NodeImpl } from "@ctrl/dom/internal";
 import { ROLE_TAGS } from "./data/aria-query.generated.ts";
 import { implicitRole, roleAttribute } from "./role.ts";
 
@@ -69,8 +69,6 @@ interface RoleTags {
 }
 
 const tagsByRole = new Map<string, RoleTags>();
-// One slot per tag id: T maps every name, "" (id 0) included, to its id.
-const TAG_COUNT = Object.keys(T).length;
 const noTags: RoleTags = { byTag: new Uint8Array(TAG_COUNT), firstLetters: 0 };
 
 function implicitRoleTags(role: string): RoleTags {
@@ -112,14 +110,7 @@ function untaggedId(impl: NodeImpl, tags: RoleTags): number {
  */
 function isRoleToken(role: string): boolean {
   // Upstream compares with ===, so a role that is not a string (a RegExp, undefined) equals none.
-  if (typeof role !== "string") return false;
-  const len = role.length;
-  for (let i = 0; i < len; i++) {
-    const c = role.charCodeAt(i);
-    // https://infra.spec.whatwg.org/#ascii-whitespace
-    if (c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d) return false;
-  }
-  return len !== 0;
+  return typeof role === "string" && role.length !== 0 && !hasAsciiWhitespace(role);
 }
 
 const never = (): boolean => false;
@@ -128,38 +119,8 @@ const never = (): boolean => false;
 export function tlRoleMatcher(role: string, queryFallbacks: boolean): (impl: NodeImpl) => boolean {
   if (!isRoleToken(role)) return never;
   const tags = implicitRoleTags(role);
-  if (tags.firstLetters === 0) {
-    // Purely explicit role (e.g. menuitem, tab, tabpanel, switch, treeitem, alert, tooltip):
-    // elements without a `role` attribute skip in a single bit check.
-    if (!queryFallbacks) {
-      const len = role.length;
-      return (impl) => {
-        if ((impl.flags & F_ROLE_ATTR) === 0) return false;
-        const value = attr(impl, "role");
-        if (value === null) return false;
-        return value === role || (value.length > len && value.charCodeAt(len) === 0x20 && value.startsWith(role));
-      };
-    }
-    return (impl) => {
-      if ((impl.flags & F_ROLE_ATTR) === 0) return false;
-      const value = attr(impl, "role");
-      return value !== null && explicitRoleMatches(value, role, true);
-    };
-  }
-  if (!queryFallbacks) {
-    const len = role.length;
-    return (impl) => {
-      if ((impl.flags & F_ROLE_ATTR) !== 0) {
-        const value = attr(impl, "role");
-        if (value !== null) {
-          return value === role || (value.length > len && value.charCodeAt(len) === 0x20 && value.startsWith(role));
-        }
-      }
-      const match = tags.byTag[impl.tag !== 0 ? impl.tag : untaggedId(impl, tags)];
-      return match === FIXED || (match === CONDITIONAL && implicitRole(impl) === role);
-    };
-  }
-  return (impl) => matchesElementRole(impl, role, true, tags);
+  // One closure site keeps the per-element call monomorphic across roles and fallback modes.
+  return (impl) => matchesElementRole(impl, role, queryFallbacks, tags);
 }
 
 /**

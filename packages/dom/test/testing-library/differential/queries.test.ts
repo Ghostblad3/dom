@@ -237,6 +237,19 @@ describe("ByLabelText", () => {
       },
     },
     {
+      name: "multi-label matching preserves control, combined and partial matcher calls in order",
+      html: `<label>One<input id="a"></label><label for="a">Two</label><label for="a"></label><label for="a">Three</label>
+        <input id="b" aria-labelledby="first missing last"><span id="first">First</span><span id="last">Last</span>`,
+      run: (l, c) => {
+        const calls: unknown[] = [];
+        const found = l.queryAllByLabelText(c, (text, node) => {
+          calls.push([text, node?.id]);
+          return text === "One Three" || text === "First Last";
+        });
+        return { calls, found };
+      },
+    },
+    {
       name: "aria-labelledby content preserves join's string coercion",
       html: `<span id="title">Fallback</span><input aria-labelledby="title">`,
       run: (l, c) => {

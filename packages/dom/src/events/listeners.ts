@@ -402,21 +402,25 @@ function setFirstListener(
     return;
   }
   if (head === undefined) return;
+  growSlots(target, slots, head);
+}
+
+function growSlots(target: EventTarget, slots: SlotArray, head: Listener): void {
+  const length = slots.length;
+  let next: SlotArray;
   if (length < COMPACT_TYPES) {
     // Keep small lists at their exact size (push leaves spare capacity).
-    const next: SlotArray = new Array<Listener | undefined>(length + 1);
+    next = new Array<Listener | undefined>(length + 1);
     for (let i = 0; i < length; i++) next[i] = slots[i];
     next[length] = head;
-    if (slots.chains !== undefined) next.chains = slots.chains;
-    target[$listeners] = next;
   } else {
     // Length distinguishes layouts even when all five types are custom.
-    const indexed: SlotArray = new Array(Math.max(COMPACT_TYPES + 1, nextTypeId));
-    for (const listener of slots) setIndexedHead(indexed, listener!.id, listener);
-    setIndexedHead(indexed, id, head);
-    if (slots.chains !== undefined) indexed.chains = slots.chains;
-    target[$listeners] = indexed;
+    next = new Array(Math.max(COMPACT_TYPES + 1, nextTypeId));
+    for (const listener of slots) setIndexedHead(next, listener!.id, listener);
+    setIndexedHead(next, head.id, head);
   }
+  if (slots.chains !== undefined) next.chains = slots.chains;
+  target[$listeners] = next;
 }
 
 /** Calls `visit` with the first listener of every type that has one. */
@@ -475,7 +479,7 @@ export function addEventListener(
   if (options === null || (typeof options !== "object" && typeof options !== "function")) {
     if (callback == null) return;
     checkCallback(callback, "addEventListener");
-    addFlattened(target, type, callback, !!options, false, null, null);
+    addFlattened(target, type, callback, options ? LISTENER_CAPTURE : 0, null, null);
     return;
   }
   // https://dom.spec.whatwg.org/#event-flatten-more
@@ -499,7 +503,8 @@ export function addEventListener(
   }
   if (callback == null) return;
   checkCallback(callback, "addEventListener");
-  addFlattened(target, type, callback, capture, once, passive === undefined ? null : !!passive, signal ?? null);
+  const flags = (capture ? LISTENER_CAPTURE : 0) | (once ? LISTENER_ONCE : 0);
+  addFlattened(target, type, callback, flags, passive === undefined ? null : !!passive, signal ?? null);
 }
 
 /** https://dom.spec.whatwg.org/#add-an-event-listener steps 4-6, with flattened options. */
@@ -507,71 +512,66 @@ function addFlattened(
   target: EventTarget,
   type: string,
   callback: EventListenerOrEventListenerObject,
-  capture: boolean,
-  once: boolean,
+  options: number,
   passive: boolean | null,
   signal: AbortSignal | null,
 ): void {
-  const captureBit = capture ? LISTENER_CAPTURE : 0;
+  const captureBit = options & LISTENER_CAPTURE;
   const id = idForType(type);
   const slots = target[$listeners];
   // Step 5: no duplicate (type, callback, capture). The walk ends on the tail to append to.
   const head = slots == null ? undefined : firstListener(slots, id);
-  let tail: Listener | undefined = head;
+  let tail: Listener | undefined;
   let idx: ChainIndex | undefined;
   let depth = 0;
   if (head !== undefined) {
     idx = chainIndexOf(slots!, id);
+    let existing: Listener | undefined;
     if (idx !== undefined) {
-      const existing = (capture ? idx.capture : idx.bubble).get(callback);
-      if (existing !== undefined) {
-        if (!listenerAborted(existing)) return;
-        // An earlier abort handler is re-registering this callback with a new signal.
-        removeListener(target, existing);
-        return addFlattened(target, type, callback, capture, once, passive, signal);
-      }
+      existing = (captureBit ? idx.capture : idx.bubble).get(callback);
       tail = idx.tail;
     } else {
-      let cur = head;
+      tail = head;
       depth = 1;
-      for (;;) {
-        if (cur.callback === callback && (cur.flags & LISTENER_CAPTURE) === captureBit) {
-          if (!listenerAborted(cur)) return;
-          // An earlier abort handler is re-registering this callback with a new signal.
-          removeListener(target, cur);
-          return addFlattened(target, type, callback, capture, once, passive, signal);
+      while (true) {
+        if (tail.callback === callback && (tail.flags & LISTENER_CAPTURE) === captureBit) {
+          existing = tail;
+          break;
         }
-        const next: Listener | null = cur.next;
-        if (next === null) break;
-        cur = next;
+        if (tail.next === null) break;
+        tail = tail.next;
         depth++;
       }
-      tail = cur;
+    }
+    if (existing !== undefined) {
+      if (!listenerAborted(existing)) return;
+      // An earlier abort handler is re-registering this callback with a new signal.
+      removeListener(target, existing);
+      return addFlattened(target, type, callback, options, passive, signal);
     }
   }
   // Step 4.
-  const flags =
-    captureBit |
-    (once ? LISTENER_ONCE : 0) |
-    ((passive === null ? defaultPassiveValue(type, target) : passive) ? LISTENER_PASSIVE : 0);
+  const flags = options | ((passive === null ? defaultPassiveValue(type, target) : passive) ? LISTENER_PASSIVE : 0);
   const listener =
     signal === null ? new Listener(id, callback, flags) : new SignalListener(id, callback, flags, target, signal);
   if (tail !== undefined) {
     // This listener takes the chain past the threshold: index the `depth` listeners before it.
-    if (idx === undefined && depth >= CHAIN_INDEX_THRESHOLD) idx = buildChainIndex(target, slots!, id, head!, tail);
+    if (depth >= CHAIN_INDEX_THRESHOLD) idx = buildChainIndex(target, slots!, id, head!, tail);
     tail.next = listener;
-    if (idx !== undefined) {
-      idx.prev.set(listener, tail);
-      idx.tail = listener;
-      idx.count++;
-      if (capture) idx.captureCount++;
-      (capture ? idx.capture : idx.bubble).set(callback, listener);
-    }
+    if (idx !== undefined) appendToIndex(idx, listener, tail, captureBit !== 0);
   } else if (slots == null) target[$listeners] = listener;
   else setFirstListener(target, slots, id, listener);
   // After the target owns the registration: one abort hook per signal.
   if (signal !== null) trackSignalListener(listener as SignalListener);
   if (head === undefined) target[$listenerTypesChanged]?.();
+}
+
+function appendToIndex(idx: ChainIndex, listener: Listener, tail: Listener, capture: boolean): void {
+  idx.prev.set(listener, tail);
+  idx.tail = listener;
+  idx.count++;
+  if (capture) idx.captureCount++;
+  (capture ? idx.capture : idx.bubble).set(listener.callback, listener);
 }
 
 /** https://dom.spec.whatwg.org/#dom-eventtarget-removeeventlistener */

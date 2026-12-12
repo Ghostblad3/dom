@@ -13,6 +13,8 @@
 import {
   ELEMENT_NODE,
   F_CHILDREN_HOOK,
+  F_FORM_ATTR,
+  F_HAS_STYLE_ATTR,
   HTML_NS,
   MATHML_NS,
   SVG_NS,
@@ -23,14 +25,13 @@ import {
 } from "../nodes/constants.ts";
 import type { Document } from "../nodes/Document.ts";
 import type { Element } from "../nodes/Element.ts";
-import type { NodeImpl } from "../nodes/NodeImpl.ts";
+import { AttrRecord, type NodeImpl } from "../nodes/NodeImpl.ts";
+import { noteInlineStyle } from "../css/inline-count.ts";
 import { ceParserCreated, createElementImpl, createHtmlElementByTag } from "../nodes/create.ts";
 import { append, appendDetached, insertDetached, remove, replaceAll, adopt } from "../nodes/tree.ts";
 import {
   appendAttributeDetached,
   parsedAttributeSteps,
-  setAttributesDetached,
-  setParsedAttributesDetached,
   findAttributeByName,
   attr,
   prefixFlag,
@@ -62,6 +63,8 @@ import {
   $availableToElementInternals,
   $customSeen,
   $declarative,
+  $disabledFieldsetSeen,
+  $formAttrSeen,
   $host,
   $impl,
   $isHTML,
@@ -88,9 +91,36 @@ for (let i = 1; i < PARSER_TAG_NAMES.length; i++) PARSER_TO_DOM_TAG[i] = tagId(P
 /** Precomputed prefixFlag() for every interned attribute name in tokenizer.ts. */
 const PARSER_ATTR_FLAGS = new Uint32Array(PARSER_ATTR_NAMES.length);
 for (let i = 1; i < PARSER_ATTR_NAMES.length; i++) PARSER_ATTR_FLAGS[i] = prefixFlag(PARSER_ATTR_NAMES[i]);
-const ID_ATTR_ID = PARSER_ATTR_NAMES.indexOf("id");
-const STYLE_ATTR_ID = PARSER_ATTR_NAMES.indexOf("style");
-const DISABLED_ATTR_ID = PARSER_ATTR_NAMES.indexOf("disabled");
+
+/** Populate fresh elements in one exact-size allocation. The HTML fast path has tokenizer
+ * IDs for common names. Foreign elements and reconstructed tags supply only strings. */
+function setAttributesDetached(
+  el: NodeImpl,
+  names: string[],
+  values: string[],
+  count: number,
+  attrIds?: number[],
+): void {
+  const list: AttrRecord[] = new Array(count);
+  let flags = el.flags;
+  for (let i = 0; i < count; i++) {
+    const name = names[i];
+    const value = values[i];
+    list[i] = new AttrRecord(name, value, null, null);
+    const id = attrIds?.[i] ?? 0;
+    flags |= id === 0 ? prefixFlag(name) : PARSER_ATTR_FLAGS[id];
+    if (name === "id") el.id = value;
+    else if (name === "style" && value !== "" && (flags & F_HAS_STYLE_ATTR) === 0) {
+      flags |= F_HAS_STYLE_ATTR;
+      noteInlineStyle(el.doc, 1);
+    } else if (el.tag === T.fieldset && name === "disabled") {
+      el.doc[$disabledFieldsetSeen] = true;
+    }
+  }
+  el.flags = flags;
+  if ((flags & F_FORM_ATTR) !== 0) el.doc[$formAttrSeen] = true;
+  el.attrs = list;
+}
 
 /** The DOM side of the tree builder. Handles index `nodes`. */
 class DomSink extends TreeSink {
@@ -181,31 +211,19 @@ class DomSink extends TreeSink {
     attrIds: number[],
     count: number,
   ): number {
-    const p = parent >= 0 ? this.nodes[parent] : this.nodes[ref].parent!;
+    const p = this.parentOf(parent, ref);
     const domTag = tag < PARSER_TO_DOM_TAG.length ? PARSER_TO_DOM_TAG[tag] : 0;
     const el =
       domTag !== 0 ? createHtmlElementByTag(p.doc, name, domTag) : createElementImpl(p.doc, name, HTML_NS, null);
     if (count !== 0) {
-      setParsedAttributesDetached(
-        el,
-        names,
-        values,
-        attrIds,
-        PARSER_ATTR_FLAGS,
-        ID_ATTR_ID,
-        STYLE_ATTR_ID,
-        DISABLED_ATTR_ID,
-        count,
-      );
+      setAttributesDetached(el, names, values, count, attrIds);
       if (domTag === T.details) parsedAttributeSteps(el, "open");
     }
     if (p.doc[$customSeen]) ceParserCreated(el);
     if ((el.flags & F_CHILDREN_HOOK) !== 0) this.hooked.push(el);
     if (ref < 0) appendDetached(el, p);
     else insertDetached(el, p, this.nodes[ref]);
-    const nodes = this.nodes;
-    nodes.push(el);
-    return nodes.length - 1;
+    return this.register(el);
   }
 
   override insert(parent: number, ref: number, child: number): void {

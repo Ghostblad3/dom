@@ -15,7 +15,7 @@ import { HTML_NS, MATHML_NS, SVG_NS } from "../nodes/constants.ts";
 import type { Document } from "../nodes/Document.ts";
 import { Element } from "../nodes/Element.ts";
 import { setElementClassLookup, setHtmlTagFactory, type ElementConstructor } from "../nodes/create.ts";
-import { T, tagId, UPPER_TAG_NAMES } from "../nodes/tags.ts";
+import { T, tagId, TAG_COUNT } from "../nodes/tags.ts";
 import { HTMLElement } from "./HTMLElement.ts";
 import * as E from "./elements.ts";
 import { HTMLAnchorElement, HTMLAreaElement } from "./anchor.ts";
@@ -158,33 +158,38 @@ export function elementClassFor(localName: string, ns: string | null): Ctor {
   return Element;
 }
 
-const htmlByTag: (Ctor | undefined)[] = new Array(UPPER_TAG_NAMES.length);
+const htmlByTag: (Ctor | undefined)[] = new Array(TAG_COUNT);
 for (const [name, C] of html) {
   const id = tagId(name);
   if (id !== 0) htmlByTag[id] = C;
 }
 
-/** Monomorphic factory for common HTML tags so V8 inlines constructors instead of megamorphic `new Ctor()`. */
+// Keep the common constructors at individual call sites and split the switch so
+// TurboFan can inline the factory itself as well as the constructors it sees.
 function createHtmlByTag(doc: Document, localName: string, tag: number): Element {
   switch (tag) {
     case T.div:
       return new E.HTMLDivElement(doc, localName, HTML_NS, null);
     case T.span:
       return new E.HTMLSpanElement(doc, localName, HTML_NS, null);
-    case T.p:
-      return new E.HTMLParagraphElement(doc, localName, HTML_NS, null);
-    case T.a:
-      return new HTMLAnchorElement(doc, localName, HTML_NS, null);
-    case T.li:
-      return new E.HTMLLIElement(doc, localName, HTML_NS, null);
-    case T.ul:
-      return new E.HTMLUListElement(doc, localName, HTML_NS, null);
     case T.button:
       return new HTMLButtonElement(doc, localName, HTML_NS, null);
     case T.input:
       return new HTMLInputElement(doc, localName, HTML_NS, null);
     case T.label:
       return new HTMLLabelElement(doc, localName, HTML_NS, null);
+    case T.tr:
+      return new E.HTMLTableRowElement(doc, localName, HTML_NS, null);
+    case T.td:
+    case T.th:
+      return new E.HTMLTableCellElement(doc, localName, HTML_NS, null);
+    default:
+      return createOtherHtmlByTag(doc, localName, tag);
+  }
+}
+
+function createOtherHtmlByTag(doc: Document, localName: string, tag: number): Element {
+  switch (tag) {
     case T.form:
       return new HTMLFormElement(doc, localName, HTML_NS, null);
     case T.select:
@@ -193,41 +198,28 @@ function createHtmlByTag(doc: Document, localName: string, tag: number): Element
       return new HTMLOptionElement(doc, localName, HTML_NS, null);
     case T.textarea:
       return new HTMLTextAreaElement(doc, localName, HTML_NS, null);
-    case T.tr:
-      return new E.HTMLTableRowElement(doc, localName, HTML_NS, null);
-    case T.td:
-    case T.th:
-      return new E.HTMLTableCellElement(doc, localName, HTML_NS, null);
+    case T.p:
+      return new E.HTMLParagraphElement(doc, localName, HTML_NS, null);
+    case T.a:
+      return new HTMLAnchorElement(doc, localName, HTML_NS, null);
+    case T.li:
+      return new E.HTMLLIElement(doc, localName, HTML_NS, null);
+    case T.ul:
+      return new E.HTMLUListElement(doc, localName, HTML_NS, null);
     case T.img:
       return new E.HTMLImageElement(doc, localName, HTML_NS, null);
     case T.br:
       return new E.HTMLBRElement(doc, localName, HTML_NS, null);
-    case T.h1:
-    case T.h2:
-    case T.h3:
-    case T.h4:
-    case T.h5:
-    case T.h6:
-      return new E.HTMLHeadingElement(doc, localName, HTML_NS, null);
-    case T.section:
-    case T.main:
-    case T.header:
-    case T.footer:
-    case T.nav:
-    case T.article:
-    case T.aside:
-    case T.strong:
-    case T.em:
-    case T.small:
-    case T.b:
-    case T.i:
-    case T.code:
-      return new HTMLElement(doc, localName, HTML_NS, null);
-    default: {
-      const Ctor = htmlByTag[tag] ?? E.HTMLUnknownElement;
-      return new Ctor(doc, localName, HTML_NS, null);
-    }
+    default:
+      return createFromRegistry(doc, localName, tag);
   }
+}
+
+function createFromRegistry(doc: Document, localName: string, tag: number): Element {
+  const Ctor = htmlByTag[tag] ?? E.HTMLUnknownElement;
+  if (Ctor === HTMLElement) return new HTMLElement(doc, localName, HTML_NS, null);
+  if (Ctor === E.HTMLHeadingElement) return new E.HTMLHeadingElement(doc, localName, HTML_NS, null);
+  return new Ctor(doc, localName, HTML_NS, null);
 }
 
 setElementClassLookup(elementClassFor, svgElements);

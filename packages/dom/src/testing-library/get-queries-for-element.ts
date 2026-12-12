@@ -11,11 +11,7 @@ type FuncMap = Record<string, (...args: any[]) => any>;
  * @param initialValue for reducer
  * @returns object of functions bound to container
  */
-export function getQueriesForElement(
-  element: any,
-  queries: FuncMap = defaultQueries as unknown as FuncMap,
-  initialValue?: FuncMap,
-): any {
+export function getQueriesForElement(element: any, queries: FuncMap = defaultQueries, initialValue?: FuncMap): any {
   if (initialValue === undefined) {
     if (queries === defaultQueries && hasDefaultKeys(queries)) return bindDefaultQueries(queries, element);
     return bindQueries(queries, element);
@@ -47,56 +43,7 @@ function bindQueries(q: FuncMap, element: any): FuncMap {
 // usually called on it. The exported `queries` object can be changed (as upstream's CommonJS
 // one can); the literal is used only while its keys are exactly these, values read per call.
 
-const DEFAULT_KEYS = [
-  "findAllByLabelText",
-  "findByLabelText",
-  "getAllByLabelText",
-  "getByLabelText",
-  "queryAllByLabelText",
-  "queryByLabelText",
-  "findAllByPlaceholderText",
-  "findByPlaceholderText",
-  "getAllByPlaceholderText",
-  "getByPlaceholderText",
-  "queryAllByPlaceholderText",
-  "queryByPlaceholderText",
-  "findAllByText",
-  "findByText",
-  "getAllByText",
-  "getByText",
-  "queryAllByText",
-  "queryByText",
-  "findAllByDisplayValue",
-  "findByDisplayValue",
-  "getAllByDisplayValue",
-  "getByDisplayValue",
-  "queryAllByDisplayValue",
-  "queryByDisplayValue",
-  "findAllByAltText",
-  "findByAltText",
-  "getAllByAltText",
-  "getByAltText",
-  "queryAllByAltText",
-  "queryByAltText",
-  "findAllByTitle",
-  "findByTitle",
-  "getAllByTitle",
-  "getByTitle",
-  "queryAllByTitle",
-  "queryByTitle",
-  "findAllByRole",
-  "findByRole",
-  "getAllByRole",
-  "getByRole",
-  "queryAllByRole",
-  "queryByRole",
-  "findAllByTestId",
-  "findByTestId",
-  "getAllByTestId",
-  "getByTestId",
-  "queryAllByTestId",
-  "queryByTestId",
-];
+const DEFAULT_KEYS = Object.keys(defaultQueries);
 
 function hasDefaultKeys(q: FuncMap): boolean {
   const keys = Object.keys(q);

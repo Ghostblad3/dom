@@ -33,8 +33,12 @@ import {
   TK_RPAREN,
   TK_STRING,
   TK_WHITESPACE,
-  isWhitespace,
 } from "../css/tokenizer.ts";
+import { trimAscii } from "../ascii.ts";
+/**
+ * https://infra.spec.whatwg.org/#ascii-lowercase for keywords (pseudo-class names, flags, units):
+ * `toLowerCase()` would also fold U+212A KELVIN SIGN into "k" and accept `:LIN\u212A` as `:link`.
+ */
 import { asciiLowercase } from "../nodes/attributes.ts";
 
 // --- tokens ------------------------------------------------------------------------------
@@ -82,14 +86,6 @@ export function tokenize(src: string): Token[] {
     out.push(tok);
     if (type === TK_EOF) return out;
   }
-}
-
-/**
- * https://infra.spec.whatwg.org/#ascii-lowercase for keywords (pseudo-class names, flags, units):
- * `toLowerCase()` would also fold U+212A KELVIN SIGN into "k" and accept `:LIN\u212A` as `:link`.
- */
-export function asciiLower(s: string): string {
-  return asciiLowercase(s);
 }
 
 // --- AST ---------------------------------------------------------------------------------
@@ -580,7 +576,7 @@ export class SelectorParser {
         }
         const bad = new Complex();
         bad.invalid = true;
-        bad.text = trimWs(this.src.slice(this.toks[start].start, this.peek().start));
+        bad.text = trimAscii(this.src.slice(this.toks[start].start, this.peek().start));
         list.items.push(bad);
       }
       if (this.peekType() === TK_COMMA) {
@@ -671,7 +667,7 @@ export class SelectorParser {
       cx.combinators.push(comb);
     }
     const endTok = this.peek().start;
-    cx.text = trimWs(this.src.slice(startTok, endTok));
+    cx.text = trimAscii(this.src.slice(startTok, endTok));
     return cx;
   }
 
@@ -902,7 +898,7 @@ export class SelectorParser {
     this.skipWs();
     const f = this.peek();
     if (f.type === TK_IDENT) {
-      const flag = asciiLower(f.value);
+      const flag = asciiLowercase(f.value);
       if (flag === "i") s.caseFlag = CASE_INSENSITIVE;
       else if (flag === "s") s.caseFlag = CASE_SENSITIVE;
       else {
@@ -920,7 +916,7 @@ export class SelectorParser {
   parsePseudoClass(ctx: number): Simple | null {
     const t = this.peek();
     if (t.type === TK_IDENT) {
-      const name = asciiLower(t.value);
+      const name = asciiLowercase(t.value);
       this.i++;
       const id = pseudoClassId(name);
       if (id !== P_UNKNOWN) {
@@ -937,7 +933,7 @@ export class SelectorParser {
       return null;
     }
     if (t.type === TK_FUNCTION) {
-      const name = asciiLower(t.value);
+      const name = asciiLowercase(t.value);
       this.i++;
       const id = functionalPseudoClassId(name);
       if (id === P_UNKNOWN) {
@@ -994,7 +990,7 @@ export class SelectorParser {
       this.clampAnb(s);
       this.skipWs();
       const t = this.peek();
-      if ((p === P_NTH_CHILD || p === P_NTH_LAST_CHILD) && t.type === TK_IDENT && asciiLower(t.value) === "of") {
+      if ((p === P_NTH_CHILD || p === P_NTH_LAST_CHILD) && t.type === TK_IDENT && asciiLowercase(t.value) === "of") {
         this.i++;
         if (this.peekType() !== TK_WHITESPACE) {
           this.fail("expected whitespace after 'of'");
@@ -1049,7 +1045,7 @@ export class SelectorParser {
         return false;
       }
       // :dir() accepts any identifier; values other than ltr/rtl never match.
-      s.args.push(p === P_DIR ? asciiLower(t.value) : t.value);
+      s.args.push(p === P_DIR ? asciiLowercase(t.value) : t.value);
       this.i++;
       this.skipWs();
       return this.expectClose(TK_RPAREN);
@@ -1086,7 +1082,7 @@ export class SelectorParser {
   parsePseudoElement(ctx: number): Simple | null {
     const t = this.peek();
     if (t.type === TK_IDENT) {
-      const name = asciiLower(t.value);
+      const name = asciiLowercase(t.value);
       this.i++;
       if (!isKnownPseudoElement(name)) {
         this.fail("unknown pseudo-element ::" + name);
@@ -1097,7 +1093,7 @@ export class SelectorParser {
       return s;
     }
     if (t.type === TK_FUNCTION) {
-      const name = asciiLower(t.value);
+      const name = asciiLowercase(t.value);
       this.i++;
       const kind = isKnownFunctionalPseudoElement(name);
       if (kind === 0) {
@@ -1150,7 +1146,7 @@ export class SelectorParser {
     const t = this.peek();
     // odd / even / integer
     if (t.type === TK_IDENT) {
-      const v = asciiLower(t.value);
+      const v = asciiLowercase(t.value);
       if (v === "odd") {
         s.a = 2;
         s.b = 1;
@@ -1176,13 +1172,13 @@ export class SelectorParser {
     let rest = "";
     if (t.type === TK_DIMENSION) {
       if (!t.isInt) return this.anbFail();
-      const unit = asciiLower(t.value);
+      const unit = asciiLowercase(t.value);
       if (unit.charCodeAt(0) !== 0x6e) return this.anbFail();
       a = t.num;
       rest = unit.slice(1);
       this.i++;
     } else if (t.type === TK_IDENT) {
-      const v = asciiLower(t.value);
+      const v = asciiLowercase(t.value);
       if (v.charCodeAt(0) === 0x6e) {
         a = 1;
         rest = v.slice(1);
@@ -1197,7 +1193,7 @@ export class SelectorParser {
       // '+'? n  — the '+' must be immediately followed by the ident (no whitespace).
       const n = this.toks[this.i + 1];
       if (n.type !== TK_IDENT) return this.anbFail();
-      const v = asciiLower(n.value);
+      const v = asciiLowercase(n.value);
       if (v.charCodeAt(0) !== 0x6e) return this.anbFail();
       a = 1;
       rest = v.slice(1);
@@ -1268,14 +1264,6 @@ export class SelectorParser {
     this.fail("invalid An+B");
     return false;
   }
-}
-
-function trimWs(s: string): string {
-  let a = 0;
-  let b = s.length;
-  while (a < b && isWhitespace(s.charCodeAt(a))) a++;
-  while (b > a && isWhitespace(s.charCodeAt(b - 1))) b--;
-  return a === 0 && b === s.length ? s : s.slice(a, b);
 }
 
 /** Parse a selector list; returns null (with `parser.error` set) when invalid. */

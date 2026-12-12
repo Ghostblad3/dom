@@ -43,7 +43,18 @@ export const UPPER_TAG_NAMES: readonly string[] = NAMES.map((n) => n.toUpperCase
 /** `T.button === tagId("button")`, for readable switches: `case T.button:`. */
 export const T = Object.fromEntries(NAMES.map((n, i) => [n, i])) as { readonly [K in Exclude<TagName, "">]: number };
 
-export const TABLE_COLLAPSE = new Uint8Array(NAMES.length);
+export const TAG_COUNT = NAMES.length;
+
+/** Expand groups of space-separated HTML names into one lookup per tag, including id 0. */
+export function valuesByTag<T extends string | undefined>(fallback: T, groups: Record<string, string>): (string | T)[] {
+  const table = new Array<string | T>(TAG_COUNT).fill(fallback);
+  for (const value of Object.keys(groups)) {
+    for (const name of groups[value].split(" ")) table[tagId(name)] = value;
+  }
+  return table;
+}
+
+export const TABLE_COLLAPSE = new Uint8Array(TAG_COUNT);
 TABLE_COLLAPSE[T.colgroup] = 1;
 TABLE_COLLAPSE[T.col] = 1;
 TABLE_COLLAPSE[T.thead] = 1;

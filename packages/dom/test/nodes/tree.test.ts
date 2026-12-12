@@ -81,6 +81,21 @@ describe("insert — https://dom.spec.whatwg.org/#concept-node-insert", () => {
     expect(el.isConnected).toBe(true);
     expect(document.getElementById("target")).toBe(el);
   });
+
+  test("rebuilding the id index after bulk mutations keeps shadow IDs scoped", () => {
+    const host = document.body!.appendChild(document.createElement("div"));
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = '<span id="same"></span>';
+    const light = host.appendChild(document.createElement("span"));
+    light.id = "same";
+    expect(document.getElementById("same")).toBe(light);
+    for (let i = 0; i < 64; i++) light.id = `row-${i}`;
+    expect(document.getElementById("same")).toBeNull();
+    expect(document.getElementById("row-63")).toBe(light);
+    expect(shadow.getElementById("same")).toBe(shadow.firstChild);
+    light.id = "same";
+    expect(document.getElementById("same")).toBe(light);
+  });
 });
 
 describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {

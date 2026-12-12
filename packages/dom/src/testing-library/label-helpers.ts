@@ -132,6 +132,5 @@ export function getLabelsImpl(ctx: LabelContext, element: NodeImpl, selector = "
 // --- wrapper-level API (same shape as upstream; used by suggestions and tests) ---
 
 export function getRealLabels(element: any): any[] {
-  const impl = implOf(element);
-  return new LabelContext(impl).labelsOf(impl).map((l) => l.node);
+  return (ariaLabelsOf(implOf(element)) ?? EMPTY).map((l) => l.node);
 }

@@ -31,6 +31,7 @@ import {
   type NodeImpl,
 } from "@ctrl/dom/internal";
 import type { Element } from "@ctrl/dom";
+import { isRegExpWhitespace } from "../text-whitespace.ts";
 import { daaGetRole, anyTag, type Flavor } from "./role.ts";
 import { controlValue, inputType, isLabelable, labelsOf, selectedOptions } from "./forms.ts";
 import { queryIdRefs, textContent } from "./tree.ts";
@@ -585,30 +586,15 @@ function computeTextAlternative(
 
 const MULTI_WS = /\s\s+/g;
 
-function isRegExpWs(c: number): boolean {
-  if (c <= 0x20) return c === 0x20 || (c >= 0x09 && c <= 0x0d);
-  if (c < 0xa0) return false;
-  return (
-    c === 0xa0 ||
-    c === 0x1680 ||
-    (c >= 0x2000 && c <= 0x200a) ||
-    c === 0x2028 ||
-    c === 0x2029 ||
-    c === 0x202f ||
-    c === 0x205f ||
-    c === 0x3000 ||
-    c === 0xfeff
-  );
-}
-
 /** asFlatString: trim and collapse runs of 2+ whitespace characters to one space. */
 function asFlatString(s: string): string {
   const len = s.length;
   if (len === 0) return "";
-  if (isRegExpWs(s.charCodeAt(0)) || isRegExpWs(s.charCodeAt(len - 1))) return s.trim().replace(MULTI_WS, " ");
+  if (isRegExpWhitespace(s.charCodeAt(0)) || isRegExpWhitespace(s.charCodeAt(len - 1)))
+    return s.trim().replace(MULTI_WS, " ");
   let prevWs = false;
   for (let i = 1; i < len - 1; i++) {
-    const ws = isRegExpWs(s.charCodeAt(i));
+    const ws = isRegExpWhitespace(s.charCodeAt(i));
     if (ws && prevWs) return s.trim().replace(MULTI_WS, " ");
     prevWs = ws;
   }
@@ -705,7 +691,7 @@ export function directAriaLabelMayMatch(root: NodeImpl, name: string): boolean |
   if (label === name) return true;
   // Flattening only removes characters, so a different label no longer than `name` cannot
   // flatten to it; one that starts with a non-whitespace character is not blank.
-  if (label.length !== 0 && label.length <= name.length && !isRegExpWs(label.charCodeAt(0))) return false;
+  if (label.length !== 0 && label.length <= name.length && !isRegExpWhitespace(label.charCodeAt(0))) return false;
   const flat = asFlatString(label);
   return flat === "" ? null : flat === name;
 }

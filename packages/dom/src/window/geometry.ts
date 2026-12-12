@@ -12,6 +12,7 @@ export interface DOMPointInit {
   w?: number;
 }
 
+import { isAsciiWhitespace, trimAscii } from "../ascii.ts";
 import { defineInterfaceShape, exposeMembers } from "../webidl-runtime.ts";
 
 // The coordinates are private fields: invisible to spreads, `Object.keys` and Jest's
@@ -828,19 +829,6 @@ function argAngle(i: number): number | null {
   return unit in ANGLE_UNITS ? argNums[i] * ANGLE_UNITS[unit] : null;
 }
 
-function isCssWhitespace(c: number): boolean {
-  return c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
-}
-
-/** Trim CSS whitespace (not JS's wider set: U+00A0 is not whitespace in CSS). */
-function trimCss(s: string): string {
-  let start = 0;
-  let end = s.length;
-  while (start < end && isCssWhitespace(s.charCodeAt(start))) start++;
-  while (end > start && isCssWhitespace(s.charCodeAt(end - 1))) end--;
-  return start === 0 && end === s.length ? s : s.slice(start, end);
-}
-
 // --- calc() ------------------------------------------------------------------------------------
 // https://drafts.csswg.org/css-values-4/#calc-func, limited to what a matrix can use without
 // layout: + - * / and parentheses over numbers, absolute lengths, angles and percentages, with
@@ -860,7 +848,7 @@ let calcType = CALC_NUMBER;
 
 function calcSkipWhitespace(): boolean {
   const start = calcPos;
-  while (calcPos < calcText.length && isCssWhitespace(calcText.charCodeAt(calcPos))) calcPos++;
+  while (calcPos < calcText.length && isAsciiWhitespace(calcText.charCodeAt(calcPos))) calcPos++;
   return calcPos !== start;
 }
 
@@ -931,7 +919,7 @@ function calcSum(): number | null {
   for (;;) {
     const save = calcPos;
     const op = calcSkipWhitespace() ? calcText.charCodeAt(calcPos) : 0;
-    if ((op !== 43 /* + */ && op !== 45) /* - */ || !isCssWhitespace(calcText.charCodeAt(calcPos + 1))) {
+    if ((op !== 43 /* + */ && op !== 45) /* - */ || !isAsciiWhitespace(calcText.charCodeAt(calcPos + 1))) {
       calcPos = save;
       calcType = type;
       return v;
@@ -961,7 +949,7 @@ function parseArgs(raw: string): boolean {
   argNums.length = 0;
   argUnits.length = 0;
   argCalc.length = 0;
-  if (trimCss(raw) === "") return true;
+  if (trimAscii(raw) === "") return true;
   let start = 0;
   let depth = 0;
   for (let i = 0; i <= raw.length; i++) {
@@ -969,7 +957,7 @@ function parseArgs(raw: string): boolean {
     if (c === 40) depth++;
     else if (c === 41) depth--;
     else if (c === 44 /* , */ && depth === 0) {
-      const arg = trimCss(raw.slice(start, i));
+      const arg = trimAscii(raw.slice(start, i));
       start = i + 1;
       const a = ARG.exec(arg);
       if (a !== null) {
@@ -1011,7 +999,7 @@ function parseTransformList(input: string): number[] | null {
   // (https://drafts.csswg.org/css-syntax-3/#consume-comments), keywords and units are ASCII
   // case-insensitive.
   let text = input.includes("/*") ? input.replace(COMMENT, " ") : input;
-  text = trimCss(text.replace(UPPER, (s) => s.toLowerCase()));
+  text = trimAscii(text.replace(UPPER, (s) => s.toLowerCase()));
   if (text === "none") return out;
   if (text === "") return null;
   const len = text.length;
@@ -1034,7 +1022,7 @@ function parseTransformList(input: string): number[] | null {
       else if (c === 41 && depth-- === 0) break;
     }
     const raw = text.slice(argsStart, pos++);
-    while (pos < len && isCssWhitespace(text.charCodeAt(pos))) pos++;
+    while (pos < len && isAsciiWhitespace(text.charCodeAt(pos))) pos++;
     if (!parseArgs(raw)) return null;
     const n = argNums.length;
     let m: number[] | null = null;

@@ -41,7 +41,7 @@ spec, `wai-aria-1.2` is `aria`), and links without a fragment are ignored. Secti
 | [CSS: css-cascade](#css-css-cascade) | 15 | 13 | 0 | 2 |
 | [CSS: css-conditional](#css-css-conditional) | 15 | 11 | 1 | 3 |
 | [W3C: html-aam](#w3c-html-aam) | 14 | 8 | 0 | 6 |
-| [Infra Standard](#infra-standard) | 12 | 4 | 0 | 8 |
+| [Infra Standard](#infra-standard) | 12 | 5 | 0 | 7 |
 | [CSS: css-counter-styles](#css-css-counter-styles) | 11 | 2 | 1 | 8 |
 | [W3C: accname](#w3c-accname) | 11 | 7 | 0 | 4 |
 | [CSS: resize-observer](#css-resize-observer) | 10 | 2 | 0 | 8 |
@@ -104,7 +104,7 @@ spec, `wai-aria-1.2` is `aria`), and links without a fragment are ignored. Secti
 | [W3C: webappsec-secure-contexts](#w3c-webappsec-secure-contexts) | 1 | 1 | 0 | 0 |
 | [W3C: webdriver](#w3c-webdriver) | 1 | 0 | 0 | 1 |
 | [WebSockets Standard](#websockets-standard) | 1 | 0 | 0 | 1 |
-| **All** | 1815 | 1259 | 114 | 442 |
+| **All** | 1815 | 1260 | 114 | 441 |
 
 ## Web-platform-tests fixtures
 
@@ -1008,10 +1008,10 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 | [concept-element-attributes-get-by-name](https://dom.spec.whatwg.org/#concept-element-attributes-get-by-name) | `dom/collections/NamedNodeMap.ts`, `dom/nodes/attributes.ts` | `dom/nodes/attributes.test.ts` |
 | [concept-element-attributes-get-by-namespace](https://dom.spec.whatwg.org/#concept-element-attributes-get-by-namespace) | `dom/nodes/attributes.ts` | `dom/nodes/attributes.test.ts`, `dom/nodes/mutation-shortcuts.test.ts` |
 | [concept-element-attributes-remove](https://dom.spec.whatwg.org/#concept-element-attributes-remove) | `dom/nodes/attributes.ts` | `dom/nodes/attributes.test.ts` |
-| [concept-element-attributes-remove-by-namespace](https://dom.spec.whatwg.org/#concept-element-attributes-remove-by-namespace) | `dom/html/reflect.ts`, `dom/nodes/attributes.ts` | `dom/nodes/attributes.test.ts` |
+| [concept-element-attributes-remove-by-namespace](https://dom.spec.whatwg.org/#concept-element-attributes-remove-by-namespace) | `dom/nodes/attributes.ts` | `dom/nodes/attributes.test.ts` |
 | [concept-element-attributes-replace](https://dom.spec.whatwg.org/#concept-element-attributes-replace) | `dom/nodes/attr-nodes.ts` | `dom/nodes/attributes.test.ts` |
 | [concept-element-attributes-set](https://dom.spec.whatwg.org/#concept-element-attributes-set) | `dom/nodes/attr-nodes.ts` | `dom/nodes/attributes.test.ts` |
-| [concept-element-attributes-set-value](https://dom.spec.whatwg.org/#concept-element-attributes-set-value) | `dom/html/reflect.ts`, `dom/nodes/Element.ts`, `dom/nodes/attributes.ts` | `dom/nodes/attributes.test.ts` |
+| [concept-element-attributes-set-value](https://dom.spec.whatwg.org/#concept-element-attributes-set-value) | `dom/nodes/Element.ts`, `dom/nodes/attributes.ts` | `dom/nodes/attributes.test.ts` |
 | [concept-element-custom-element-state](https://dom.spec.whatwg.org/#concept-element-custom-element-state) | `dom/html/custom-elements.ts`, `dom/nodes/constants.ts` | **untested** |
 | [concept-event-dispatch](https://dom.spec.whatwg.org/#concept-event-dispatch) | `dom/events/dispatch.ts`, `dom/html/forms/HTMLInputElement.ts`, `dom/html/forms/user-validity.ts` | `dom/events/activation.test.ts`, `dom/events/dispatch-path.test.ts`, `dom/events/dispatch.test.ts`, `dom/events/retargeting.test.ts` +7; WPT: `dom/events/Event-dispatch-bubbles-false.html`, `dom/events/Event-dispatch-bubbles-true.html` +8 |
 | [concept-event-fire](https://dom.spec.whatwg.org/#concept-event-fire) | `dom/events/fire.ts`, `dom/html/events.ts` | `dom/events/event-path.test.ts`, `dom/events/shape.test.ts` |
@@ -1893,21 +1893,21 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 
 ## Infra Standard
 
-<https://infra.spec.whatwg.org/> — 12 sections implemented, 4 tested, 0 by WPT only, 8 untested.
+<https://infra.spec.whatwg.org/> — 12 sections implemented, 5 tested, 0 by WPT only, 7 untested.
 
 | Section | Implemented in | Tests |
 | --- | --- | --- |
 | [ascii-case-insensitive](https://infra.spec.whatwg.org/#ascii-case-insensitive) | `dom/html/forms/input-type.ts` | `dom/selectors/matching.test.ts` |
 | [ascii-lowercase](https://infra.spec.whatwg.org/#ascii-lowercase) | `dom/nodes/attributes.ts`, `dom/selectors/parser.ts` | `dom/nodes/attributes.test.ts`, `dom/nodes/element-node-misc.test.ts` |
 | [ascii-uppercase](https://infra.spec.whatwg.org/#ascii-uppercase) | `dom/nodes/Node.ts` | **untested** |
-| [ascii-whitespace](https://infra.spec.whatwg.org/#ascii-whitespace) | `dom/aria/internal.ts`, `dom/jest-dom/matchers/content.ts` | **untested** |
+| [ascii-whitespace](https://infra.spec.whatwg.org/#ascii-whitespace) | `dom/ascii.ts`, `dom/jest-dom/matchers/content.ts` | `dom/aria/internal.test.ts` |
 | [namespaces](https://infra.spec.whatwg.org/#namespaces) | `dom/nodes/constants.ts` | **untested** |
 | [normalize-newlines](https://infra.spec.whatwg.org/#normalize-newlines) | `dom/html/forms/HTMLTextAreaElement.ts`, `dom/html/forms/common.ts` | `dom/user-event/event/interaction-regressions.test.ts` |
 | [ordered-set](https://infra.spec.whatwg.org/#ordered-set) | `dom/collections/DOMTokenList.ts` | **untested** |
 | [set-replace](https://infra.spec.whatwg.org/#set-replace) | `dom/collections/DOMTokenList.ts` | **untested** |
 | [split-on-ascii-whitespace](https://infra.spec.whatwg.org/#split-on-ascii-whitespace) | `dom/nodes/attributes.ts` | `dom/jest-dom/matcher-shortcuts.test.ts` |
 | [strip-and-collapse-ascii-whitespace](https://infra.spec.whatwg.org/#strip-and-collapse-ascii-whitespace) | `dom/html/forms/common.ts`, `dom/html/resources.ts` | **untested** |
-| [strip-leading-and-trailing-ascii-whitespace](https://infra.spec.whatwg.org/#strip-leading-and-trailing-ascii-whitespace) | `dom/html/forms/common.ts` | **untested** |
+| [strip-leading-and-trailing-ascii-whitespace](https://infra.spec.whatwg.org/#strip-leading-and-trailing-ascii-whitespace) | `dom/ascii.ts` | **untested** |
 | [strip-newlines](https://infra.spec.whatwg.org/#strip-newlines) | `dom/html/forms/common.ts` | **untested** |
 
 ## CSS: css-counter-styles
@@ -2064,7 +2064,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 | [array-index](https://tc39.es/ecma262/#array-index) | `dom/collections/indexed.ts` | **untested** |
 | [sec-%arrayiteratorprototype%.next](https://tc39.es/ecma262/#sec-%25arrayiteratorprototype%25.next) | `dom/collections/iterator.ts` | `dom/collections/collections.test.ts` |
 | [sec-array.prototype.foreach](https://tc39.es/ecma262/#sec-array.prototype.foreach) | `dom/collections/iterator.ts` | `dom/collections/collections.test.ts` |
-| [sec-compiletocharset](https://tc39.es/ecma262/#sec-compiletocharset) | `dom/jest-dom/matchers/content.ts`, `dom/testing-library/matches.ts` | `dom/jest-dom/matcher-shortcuts.test.ts`, `dom/testing-library/unit/default-normalizer.test.ts` |
+| [sec-compiletocharset](https://tc39.es/ecma262/#sec-compiletocharset) | `dom/jest-dom/matchers/content.ts`, `dom/text-whitespace.ts` | `dom/jest-dom/matcher-shortcuts.test.ts`, `dom/testing-library/unit/default-normalizer.test.ts` |
 | [sec-date-constructor](https://tc39.es/ecma262/#sec-date-constructor) | `dom/window/clock.ts` | `dom/window/clock.test.ts` |
 | [sec-string.prototype.tolowercase](https://tc39.es/ecma262/#sec-string.prototype.tolowercase) | `dom/testing-library/matches.ts` | `dom/testing-library/differential/matching.test.ts` |
 | [sec-todatestring](https://tc39.es/ecma262/#sec-todatestring) | `dom/window/clock.ts` | `dom/window/clock.test.ts` |

@@ -25,7 +25,7 @@ import { parseDocument, parseXML, PARSERERROR_NS } from "../parser/index.ts";
 import { serializeChildren, serializeXML } from "../serializer/index.ts";
 import { currentWindowOrNull } from "./current.ts";
 import { eventInterface } from "./interfaces.ts";
-import { argumentsRequired } from "../webidl-runtime.ts";
+import { argumentsRequired, exposeConstants } from "../webidl-runtime.ts";
 import type { Window } from "./Window.ts";
 import { $closed, $contentType, $impl, $isHTML, $url, $xhr } from "../keys.ts";
 
@@ -506,15 +506,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
 
 // https://xhr.spec.whatwg.org/#handler-xhr-onreadystatechange
 defineEventHandlers(XMLHttpRequest.prototype, ["readystatechange"]);
-for (const [name, value] of [
-  ["UNSENT", UNSENT],
-  ["OPENED", OPENED],
-  ["HEADERS_RECEIVED", HEADERS_RECEIVED],
-  ["LOADING", LOADING],
-  ["DONE", DONE],
-] as const) {
-  Object.defineProperty(XMLHttpRequest.prototype, name, { value, enumerable: true });
-}
+exposeConstants(XMLHttpRequest, false);
 
 // ── fetching ────────────────────────────────────────────────────────────────────────────────────
 

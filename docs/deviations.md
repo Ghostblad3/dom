@@ -400,9 +400,11 @@ still work; navigation is still a no-op). `modern` and standalone `createWindow(
   `setTimeout(0)` when the loop is idle and no timer falls due within 1 ms. Also detects and
   advances Vitest's fake timers (not just Jest's) so `waitFor`/`findBy*` don't hang under
   `vi.useFakeTimers()`.
-- **Single-walk queries:** Default `*ByText`, `*ByTestId`, and `queryAllByAttribute` run matchers
-  during a single tree walk instead of pre-collecting all nodes (only observable if a matcher
-  mutates the DOM mid-query).
+- **Query traversal**. Default `*ByText`, `*ByTestId`, and `queryAllByAttribute` run custom
+  matchers and normalizers during the tree walk. A callback that mutates the DOM mid-query
+  can observe a different set of candidates. Repeated nonempty string queries for text and
+  `data-testid` can reuse raw candidate values until the document changes. Button-like input
+  values are always read live.
 - **`jest-dom` `toHaveStyle`:** Uses an in-tree port of `@adobe/css-tools` 4.5's grammar (handling
   all nested at-rules generically; malformed named at-rules inside expected CSS may differ in error
   wording).

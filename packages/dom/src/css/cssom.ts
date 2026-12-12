@@ -53,7 +53,7 @@ import {
 import { discardSheetRuleIndexes, sheetChanged } from "./stylesheets.ts";
 import { evaluateSupportsCondition } from "./supports.ts";
 import { currentWindowOrNull } from "../window/current.ts";
-import { argumentsRequired } from "../webidl-runtime.ts";
+import { argumentsRequired, exposeConstants } from "../webidl-runtime.ts";
 import {
   $block,
   $blockParsed,
@@ -754,26 +754,7 @@ export class CSSRule {
   }
 }
 
-for (const [k, v] of Object.entries({
-  STYLE_RULE: 1,
-  CHARSET_RULE: 2,
-  IMPORT_RULE: 3,
-  MEDIA_RULE: 4,
-  FONT_FACE_RULE: 5,
-  PAGE_RULE: 6,
-  KEYFRAMES_RULE: 7,
-  KEYFRAME_RULE: 8,
-  MARGIN_RULE: 9,
-  NAMESPACE_RULE: 10,
-  COUNTER_STYLE_RULE: 11,
-  SUPPORTS_RULE: 12,
-  DOCUMENT_RULE: 13,
-  FONT_FEATURE_VALUES_RULE: 14,
-  VIEWPORT_RULE: 15,
-  REGION_STYLE_RULE: 16,
-})) {
-  Object.defineProperty(CSSRule.prototype, k, { value: v, enumerable: true });
-}
+exposeConstants(CSSRule, false);
 
 /** `<prefix> { <declarations> }`, `<prefix> { }` when the block is empty. */
 function declBlockText(prefix: string, block: DeclBlock): string {

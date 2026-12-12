@@ -16,9 +16,10 @@ import { derivedCache, peekDerivedCache } from "../nodes/derived.ts";
 import { DOCUMENT_NODE, ELEMENT_NODE, F_CLASS_ATTR, F_CONNECTED, F_HTML, F_STYLE_DIRTY } from "../nodes/constants.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import { connectingRoot } from "../nodes/tree.ts";
-import { attr, classTokensFromValue, isAsciiWhitespace, prefixFlag, syncStyleAttribute } from "../nodes/attributes.ts";
+import { attr, classTokensFromValue, prefixFlag, syncStyleAttribute } from "../nodes/attributes.ts";
 import { NodeList } from "../collections/NodeList.ts";
-import { treeRoot } from "../nodes/traverse.ts";
+import { hasAsciiWhitespace } from "../ascii.ts";
+import { firstElementChild, nextElementInTree, treeRoot } from "../nodes/traverse.ts";
 import { OP_EQUALS, SelectorParser } from "./parser.ts";
 import {
   type CList,
@@ -34,6 +35,7 @@ import {
   fastShape,
   fastTest,
   idRootOf,
+  isQuirks,
   subjectType,
   FAST_NONE,
   FAST_ALL,
@@ -42,7 +44,7 @@ import {
   FAST_TAG,
   FAST_ATTR,
 } from "./compile.ts";
-import { $mode, $treeVersion, $version } from "../keys.ts";
+import { $treeVersion, $version } from "../keys.ts";
 
 /** A compiled selector string, cached by text. */
 class Query {
@@ -143,31 +145,10 @@ function getQuery(selectors: string, method: string, root: NodeImpl): Query {
 /** https://drafts.csswg.org/selectors-4/#scoping-root — the root element, or the document element for a Document. */
 function scopeFor(root: NodeImpl): NodeImpl | null {
   if (root.type === ELEMENT_NODE) return root;
-  if (root.type === DOCUMENT_NODE) {
-    for (let c = root.first; c !== null; c = c.next) if (c.type === ELEMENT_NODE) return c;
-  }
-  return null;
+  return root.type === DOCUMENT_NODE ? firstElementChild(root) : null;
 }
 
 // --- tree walks ----------------------------------------------------------------------------
-
-/** Next node in tree order within `root`'s subtree (inlined copy of traverse.nextInTree). */
-function next(n: NodeImpl, root: NodeImpl): NodeImpl | null {
-  const f = n.first;
-  if (f !== null) return f;
-  let cur: NodeImpl | null = n;
-  while (cur !== root) {
-    const nx: NodeImpl | null = cur!.next;
-    if (nx !== null) return nx;
-    cur = cur!.parent;
-  }
-  return null;
-}
-
-function hasAsciiWhitespace(s: string): boolean {
-  for (let i = 0; i < s.length; i++) if (isAsciiWhitespace(s.charCodeAt(i))) return true;
-  return false;
-}
 
 /** Fast class match when `name` is known to contain no ASCII whitespace and `el` has F_CLASS_ATTR. */
 function hasClass(el: NodeImpl, name: string): boolean {
@@ -196,13 +177,9 @@ function attrMatch(el: NodeImpl, t: Test, exists: boolean): boolean {
   return false;
 }
 
-function isQuirks(root: NodeImpl): boolean {
-  return root.doc[$mode] === "quirks";
-}
-
 /** Collect (or find the first of, when `first`) the matching descendants of `root` in tree order. */
 function run(root: NodeImpl, q: Query, first: boolean, out: NodeImpl[]): NodeImpl | null {
-  if (q.indexedId !== "" && (q.fast !== FAST_ID || !isQuirks(root))) {
+  if (q.indexedId !== "" && (q.fast !== FAST_ID || !isQuirks(root.doc))) {
     const hit = indexedDescendantById(root, q.indexedId);
     if (hit !== undefined) {
       if (hit !== null) {
@@ -214,18 +191,16 @@ function run(root: NodeImpl, q: Query, first: boolean, out: NodeImpl[]): NodeImp
   }
   switch (q.fast) {
     case FAST_ALL:
-      for (let n = root.first; n !== null; n = next(n, root)) {
-        if (n.type === ELEMENT_NODE) {
-          if (first) return n;
-          out.push(n);
-        }
+      for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
+        if (first) return n;
+        out.push(n);
       }
       return null;
     case FAST_ID: {
       const id = q.fastT!.name;
-      if (!isQuirks(root)) {
-        for (let n = root.first; n !== null; n = next(n, root)) {
-          if (n.type === ELEMENT_NODE && n.id === id) {
+      if (!isQuirks(root.doc)) {
+        for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
+          if (n.id === id) {
             if (first) return n;
             out.push(n);
           }
@@ -235,10 +210,10 @@ function run(root: NodeImpl, q: Query, first: boolean, out: NodeImpl[]): NodeImp
       break;
     }
     case FAST_CLASS: {
-      if (isQuirks(root)) break;
+      if (isQuirks(root.doc)) break;
       const name = q.fastT!.name;
       if (hasAsciiWhitespace(name)) return null;
-      for (let n = root.first; n !== null; n = next(n, root)) {
+      for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
         if ((n.flags & F_CLASS_ATTR) !== 0 && hasClass(n, name)) {
           if (first) return n;
           out.push(n);
@@ -250,8 +225,8 @@ function run(root: NodeImpl, q: Query, first: boolean, out: NodeImpl[]): NodeImp
       const t = q.fastT!;
       const lower = t.lower;
       const name = t.name;
-      for (let n = root.first; n !== null; n = next(n, root)) {
-        if (n.type === ELEMENT_NODE && ((n.flags & F_HTML) !== 0 ? n.name === lower : n.name === name)) {
+      for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
+        if ((n.flags & F_HTML) !== 0 ? n.name === lower : n.name === name) {
           if (first) return n;
           out.push(n);
         }
@@ -263,7 +238,7 @@ function run(root: NodeImpl, q: Query, first: boolean, out: NodeImpl[]): NodeImp
       const exists = t.attrOp === 0;
       const flag = prefixFlag(t.lower);
       if (flag !== 0 && t.lower === t.name) {
-        for (let n = root.first; n !== null; n = next(n, root)) {
+        for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
           if ((n.flags & flag) !== 0 && attrMatch(n, t, exists)) {
             if (first) return n;
             out.push(n);
@@ -271,8 +246,8 @@ function run(root: NodeImpl, q: Query, first: boolean, out: NodeImpl[]): NodeImp
         }
         return null;
       }
-      for (let n = root.first; n !== null; n = next(n, root)) {
-        if (n.type === ELEMENT_NODE && attrMatch(n, t, exists)) {
+      for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
+        if (attrMatch(n, t, exists)) {
           if (first) return n;
           out.push(n);
         }
@@ -302,8 +277,8 @@ function run(root: NodeImpl, q: Query, first: boolean, out: NodeImpl[]): NodeImp
       }
       return null;
     }
-    for (let n = walkRoot.first; n !== null; n = next(n, walkRoot)) {
-      if (n.type === ELEMENT_NODE && fn(n)) {
+    for (let n = firstElementChild(walkRoot); n !== null; n = nextElementInTree(n, walkRoot)) {
+      if (fn(n)) {
         if (first) return n;
         out.push(n);
       }
@@ -338,7 +313,7 @@ export function indexedDescendantById(root: NodeImpl, id: string): NodeImpl | nu
  * unique id; otherwise `root` (the full walk).
  */
 function idRootFor(root: NodeImpl, id: string): NodeImpl | null {
-  if ((root.flags & F_CONNECTED) === 0 || isQuirks(root) || connectingRoot() !== null) return root;
+  if ((root.flags & F_CONNECTED) === 0 || isQuirks(root.doc) || connectingRoot() !== null) return root;
   if (root.type !== DOCUMENT_NODE && treeRoot(root).type !== DOCUMENT_NODE) return root;
   const ids = root.doc._idIndex();
   const found = ids.get(id);
@@ -409,8 +384,8 @@ function elementsOfType(document: NodeImpl, t: Test): NodeImpl[] {
   const lower = t.lower;
   const name = t.name;
   const elements: NodeImpl[] = [];
-  for (let n = document.first; n !== null; n = next(n, document)) {
-    if (n.type === ELEMENT_NODE && ((n.flags & F_HTML) !== 0 ? n.name === lower : n.name === name)) elements.push(n);
+  for (let n = firstElementChild(document); n !== null; n = nextElementInTree(n, document)) {
+    if ((n.flags & F_HTML) !== 0 ? n.name === lower : n.name === name) elements.push(n);
   }
   types.set(key, new TypeList(version, elements));
   return elements;

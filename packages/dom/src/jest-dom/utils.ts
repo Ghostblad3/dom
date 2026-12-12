@@ -182,47 +182,7 @@ export function deprecate(name: string, replacementText?: string): void {
   console.warn(`Warning: ${name} has been deprecated and will be removed in future updates.`, replacementText);
 }
 
-function isWsCode(c: number): boolean {
-  if (c <= 0x20) return c === 0x20 || (c >= 0x09 && c <= 0x0d);
-  if (c < 0xa0) return false;
-  return (
-    c === 0xa0 ||
-    c === 0x1680 ||
-    (c >= 0x2000 && c <= 0x200a) ||
-    c === 0x2028 ||
-    c === 0x2029 ||
-    c === 0x202f ||
-    c === 0x205f ||
-    c === 0x3000 ||
-    c === 0xfeff
-  );
-}
-
-export function normalize(text: string): string {
-  const len = text.length;
-  if (len === 0) return "";
-  const c0 = text.charCodeAt(0);
-  if ((c0 <= 0x20 || c0 >= 0xa0) && isWsCode(c0)) return text.replace(/\s+/g, " ").trim();
-  const cl = text.charCodeAt(len - 1);
-  if ((cl <= 0x20 || cl >= 0xa0) && isWsCode(cl)) return text.replace(/\s+/g, " ").trim();
-  let prevSpace = false;
-  for (let i = 1; i < len - 1; i++) {
-    const c = text.charCodeAt(i);
-    if (c > 0x20 && c < 0xa0) {
-      prevSpace = false;
-      continue;
-    }
-    if (c === 0x20) {
-      if (prevSpace) return text.replace(/\s+/g, " ").trim();
-      prevSpace = true;
-    } else if (isWsCode(c)) {
-      return text.replace(/\s+/g, " ").trim();
-    } else {
-      prevSpace = false;
-    }
-  }
-  return text;
-}
+export { normalizeText as normalize } from "../text-whitespace.ts";
 
 export function getTag(element: DOMNode): string {
   return element.tagName && element.tagName.toLowerCase();

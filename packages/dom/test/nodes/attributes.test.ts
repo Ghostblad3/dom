@@ -777,6 +777,25 @@ describe("remove an attribute — https://dom.spec.whatwg.org/#concept-element-a
     return [list(el), el.required, el.type, el.outerHTML];
   });
 
+  test("toggling two optional props reuses the attribute list without retaining removed nodes (ours)", () => {
+    const el = document.createElement("button");
+    el.setAttribute("type", "button");
+    el.setAttribute("disabled", "");
+    el.setAttribute("aria-busy", "true");
+    const impl = (el as unknown as Record<symbol, { attrs: unknown }>)[$impl];
+    const list = impl.attrs;
+    const busy = el.getAttributeNode("aria-busy")!;
+    el.removeAttribute("disabled");
+    el.removeAttribute("aria-busy");
+    el.setAttribute("aria-busy", "false");
+    el.setAttribute("disabled", "");
+    expect(impl.attrs).toBe(list);
+    expect(el.getAttributeNames()).toEqual(["type", "aria-busy", "disabled"]);
+    expect(busy.ownerElement).toBeNull();
+    expect(busy.value).toBe("true");
+    expect(el.getAttribute("aria-busy")).toBe("false");
+  });
+
   test("the attribute list of an element emptied by removal is null again (ours)", () => {
     const el = document.createElement("div");
     el.setAttribute("aria-label", "x");

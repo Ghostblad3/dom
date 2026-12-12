@@ -150,6 +150,18 @@ describe("ancestor filter (WebKit SelectorFilter) — https://drafts.csswg.org/s
     expect([a.width, b.width, window.getComputedStyle(sr.getElementById("c")).width]).toEqual(["auto", "auto", "11px"]);
     expect([a.color, b.color]).toEqual(["rgb(2, 2, 2)", "rgb(3, 3, 3)"]);
   });
+
+  test(":host() matches the host and :host-context() can also match its ancestors", () => {
+    document.body!.innerHTML = '<main class="outer"><div id="host" class="panel"></div></main>';
+    const root = document.getElementById("host")!.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>
+      :host-context(.outer) > b { color: rgb(1, 2, 3) }
+      :host(.panel) > i { color: rgb(4, 5, 6) }
+      .panel > b, :host(.outer) > i { color: red !important }
+    </style><b>one</b><!-- gap --><i>two</i>`;
+    expect(window.getComputedStyle(root.querySelector("b")!).color).toBe("rgb(1, 2, 3)");
+    expect(window.getComputedStyle(root.querySelector("i")!).color).toBe("rgb(4, 5, 6)");
+  });
 });
 
 describe("matched rules reused while volatile state holds — https://drafts.csswg.org/selectors-4/#useraction-pseudos", () => {

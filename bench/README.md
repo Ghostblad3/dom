@@ -568,6 +568,129 @@ Remaining loops:
 - Unmatched `.a ~ .b`, `:has()` and descendant selectors rescan siblings, subtrees or ancestors
   per candidate, as browser query paths do.
 
+**Mixed React interactions and V8** (2026-12-11, Node 26.15.0, React 19.3.1).
+The isolated runs used the built `ctrl-dom-full` stack, 40 warmups and 75 verified
+iterations each. They covered click removal, form submission, labelled edits, styled
+rerenders, keyed lists, optional props, filter options, text and role queries, and
+mount/unmount churn. No library function repeatedly bailed out after warmup. In a
+longer churn check (100 warmups, 400 iterations), the benchmark's forced collections
+coincided with 13 invalidations for cleared weak references. Without `--expose-gc`
+there were none in that run.
+
+To expose transitions across tests, run `click-remove`, `fill-10-submit`,
+`edit-labelled-fields` and `pointer-release` in one environment, first 85 iterations
+of each and then 150 rounds alternating the four, setting up and closing each fixture.
+Use `--trace-opt --trace-deopt-verbose --log-ic --log-deopt` on the build. Inspect
+call feedback separately with `%DebugPrint` and match slots to `--print-bytecode`.
+A megamorphic feedback slot can hit the stub cache. Counting logged misses alone
+missed the event factory problem.
+
+- The first keyboard event after clicks deoptimized `createNativeEvent`. Six named
+  loads shared feedback across init dictionaries (`view`, `detail`, `which`,
+  `isComposing`, `modifierHyper`, `modifierSuper`). Four more in `setLayoutMembers`
+  read coordinates even for keyboard and input events. Splitting the dictionaries
+  by family and reading coordinates only on mouse and pointer events took these
+  ten megamorphic loads to zero. The main function went from 1,462 to 845 bytecode
+  bytes, excluding helpers. It reached TurboFan and stayed optimized through the
+  switch.
+- In three paired runs of those 150 rounds, the first document ID index rebuild
+  after warmup deoptimized `indexedDescendantById` on the inlined `new Map` in
+  all three baseline runs (7141340e). Moving the rebuild out of the lookup kept
+  both the selector and the event factory optimized in all three reruns. Other
+  functions still saw occasional bailouts and invalidations during GC.
+- The ID and label indexes resolve duplicates in tree order on read. On removal
+  they can fill the gap with the last entry and pop it. With three labels for
+  input `f`, changing the first label's `htmlFor` to `g` and back to `f` used
+  about 65 B per pair of writes, down from 119 B. Each of three processes per
+  build measured `getHeapStatistics().total_allocated_bytes` over seven sets of
+  30,000 pairs after three warmup sets and reported the median.
+- The behavior plugin lookup still has a generic call and the returned default
+  action has polymorphic feedback. Both depend on event type. The native constructor
+  and modifier metadata now share one event table lookup. The window constructor
+  and target's `dispatchEvent` are still read live so tests can override them.
+- `%HaveSameMap` and `%HasFastProperties` showed one fast shape per tag for the
+  ten mounted rows, buttons and spans. React cleanup moved the wrappers to dictionary
+  mode, while their internal records stayed fast. The 100 keyed inputs, their records
+  and keyed props each shared one fast shape within their group. Miss counts for
+  `target.dispatchEvent` varied widely across identical runs.
+- Inspector allocation sampling (4 KiB interval, including collected objects,
+  30 warmups and 45 complete cycles) pointed to event construction, React's `act`
+  wrapper and attribute copies. Event listeners can retain events. Dispatch now
+  shares its wrapper and skips the no-op callback for suppressed defaults. Each
+  dispatch still gets a distinct event and React still owns the flush.
+- Direct `userEvent.click(button)` and `userEvent.keyboard("a")` no longer bind
+  all 16 methods for one call. With `delay: null` and a mounted DOM button,
+  each saved about 3.3 kB of allocation against 3c03a55c in both module formats.
+  ESM medians fell from 17.16 to 14.31 µs per click and 5.82 to 3.69 µs per
+  keyboard call. For each build and format, take the median of three fresh
+  processes, each measuring seven batches of 1,200 awaited calls after three
+  warmup batches. Collect garbage before each batch and read
+  `getHeapStatistics().total_allocated_bytes` before and after. These figures
+  exclude React and timer delays. Reusing a session from `setup()` already
+  avoids binding methods on each call.
+- With `CTRL_DOM_DEBUG=aria`, a failed `getByText("Order placed")` looks for
+  text split across children. Repeating `<section> <p>Order <b>placed</b></p></section>`
+  2,000 times took 18.20 ms per failure at 3c03a55c and 2.36 ms with the new
+  scan (three processes, eight warmups and 15 measured calls each). Checking
+  just the next match in tree order keeps the deepest matches without comparing
+  every pair of siblings.
+
+The attribute list now remembers two freed slots. Toggling `disabled` and
+`aria-busy` on 1,000 buttons previously copied 500 lists on every rerender.
+Reserving two slots on initial growth also reduced allocation on ten-attribute
+options, but slowed construction on smaller lists. New lists keep the prior
+growth policy.
+
+Seven alternating pairs of fresh workers against the build immediately before
+this investigation. React used 25 warmups and 55 measured iterations, DOM used
+35 and 110. These allocation estimates cover the timed portion only.
+
+| Workload | KiB per iteration | Median ms | Faster pairs |
+| --- | ---: | ---: | ---: |
+| `dom/attr-toggle` | 91 → 48 | 0.060 → 0.059 | 4/7 |
+| `react/optional-props` | 1,848 → 1,805 | 2.039 → 1.964 | 2/7 |
+| `react/filter-options` | 901 → 899 | 0.955 → 0.976 | 2/7 |
+
+The allocation reduction repeated across runs. Timings varied in both directions
+on clicks, typing and rerenders. Filter options were 2.2% slower in this sample.
+The performance evidence supports fewer copies and more stable feedback, with
+no consistent end-to-end speedup.
+
+**Repeated queries and form lookups** (Node 26.15.0, compared with 9004f726).
+`react/text-queries` took 0.359 → 0.172 ms per 30 queries across 200 rows.
+All nine alternating process pairs improved (150 warmups, 330 measured iterations
+per process, median of process medians). Allocation was 23.8 → 24.6 KiB per batch.
+The first query walks the tree. The second nonempty string query of the same kind
+on an unchanged container saves the raw candidates. Callbacks keep the live walk.
+
+The second call costs extra. In a separate 200-row fixture with a paragraph,
+label, input and button per row, append and remove a marker before each burst to
+invalidate the snapshot. Two text queries took 38 → 45 µs, three took 59 → 56 µs
+and ten took 187 → 126 µs. Ten test-ID queries took 90 → 29 µs. The crossover
+depends on the tree and the strings.
+
+On a 200-input form React probes two property names longer than any control ID
+or name. The initial scan records the longest name so the second probe can skip
+building a map. Invalidating the snapshot and reading both properties took
+8.42 → 4.34 µs and 19.4 → 4.5 kB per pair (three processes, nine batches of 700
+after four warmup batches). The control array keeps its shape across lookups.
+The first switch to a large form still caused a Maglev bailout during warmup.
+The lookup reached TurboFan and stayed optimized across the mixed rounds in all
+three runs.
+
+For a single ESM click on a mounted button, using the same direct-action
+measurement above, bypassing pointer parsing and sharing the dispatch functions
+reduced allocations from 18.1 to 17.4 kB. Session setup allocated about 130 B
+less in both formats. Whole React interaction timings moved less than query
+timings in nine alternating pairs.
+
+| React workload | Warmup / measured | KiB per iteration | Median ms | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| `edit-labelled-fields` | 150 / 330 | 430.1 → 426.8 | 0.522 → 0.506 | 7/9 |
+| `validate-named-fields` | 150 / 330 | 126.7 → 126.1 | 0.116 → 0.115 | 5/9 |
+| `click-remove` | 50 / 110 | 867.4 → 862.2 | 1.020 → 1.024 | 2/9 |
+| `fill-10-submit` | 32 / 65 | 3,924 → 3,962 | 5.445 → 5.407 | 7/9 |
+
 **Accessible names and label queries** (2026-12-11). Inspector allocation sampling with
 collected objects included showed two costs on repeated queries. Clearing the visited set
 after each accessible name replaced its backing store. A short reusable list now handles

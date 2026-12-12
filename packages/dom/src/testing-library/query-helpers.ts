@@ -9,6 +9,7 @@ import {
   attr,
   describeCall,
   F_HTML,
+  F_DATA_ATTRS,
   firstElementChild,
   nextElementInTree,
   prefixFlag,
@@ -17,6 +18,7 @@ import {
   tracing,
   type SpanContext,
 } from "@ctrl/dom/internal";
+import { repeatedValues } from "./query-values.ts";
 import { getSuggestedQuery, type Variant } from "./suggestions.ts";
 import { resolveNormalizer, textMatcher, type Matcher, type MatcherOptions } from "./matches.ts";
 import { waitForInSpan } from "./wait-for.ts";
@@ -38,6 +40,10 @@ export function getMultipleElementsFoundError(message: string, container: any): 
   );
 }
 
+const repeatedTestIds = repeatedValues((el) =>
+  (el.flags & F_DATA_ATTRS) !== 0 ? (attr(el, "data-testid") ?? "") : "",
+);
+
 export function queryAllByAttribute(
   attribute: string,
   container: any,
@@ -54,6 +60,14 @@ export function queryAllByAttribute(
   // Ours: the matcher runs during the walk. Upstream collects `[attribute]` first; the results
   // differ only if a matcher or normalizer edits the tree (docs/deviations.md).
   const out: any[] = [];
+  if (
+    attribute === "data-testid" &&
+    typeof text === "string" &&
+    text !== "" &&
+    !normalizer &&
+    repeatedTestIds(root, match, out)
+  )
+    return out;
   for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
     if (n.attrs === null) continue;
     const html = (n.flags & F_HTML) !== 0;
@@ -236,4 +250,16 @@ export function buildQueries(
     findAllBy,
     findBy,
   ];
+}
+
+/** Built-in queries whose missing and multiple-match errors use the same description. */
+export function buildSimpleQueries(queryAllBy: AnyQuery, describe: (value: unknown) => string): AnyQuery[] {
+  const queries = buildQueries(
+    queryAllBy,
+    (_, value) => `Found multiple elements ${describe(value)}`,
+    (_, value) => `Unable to find an element ${describe(value)}`,
+  );
+  // The public buildQueries API returns only the five derived queries.
+  queries.push(wrapAllByQueryWithSuggestion(queryAllBy, queryAllBy.name, "queryAll"));
+  return queries;
 }

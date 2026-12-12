@@ -9,7 +9,7 @@ import {
   nextElementInTree,
   type NodeImpl,
 } from "@ctrl/dom/internal";
-import { wrapAllByQueryWithSuggestion, buildQueries, type GetErrorFunction } from "../query-helpers.ts";
+import { buildSimpleQueries } from "../query-helpers.ts";
 import { checkContainerType, implOf, NO_OPTIONS } from "../helpers.ts";
 import { resolveNormalizer, textMatcher, type Matcher, type MatcherOptions } from "../matches.ts";
 import { getNodeTextImpl } from "../get-node-text.ts";
@@ -47,17 +47,8 @@ function queryAllByTitle(
   return out;
 }
 
-const getMultipleError: GetErrorFunction<[unknown]> = (c, title) => `Found multiple elements with the title: ${title}.`;
-const getMissingError: GetErrorFunction<[unknown]> = (c, title) =>
-  `Unable to find an element with the title: ${title}.`;
-
-const queryAllByTitleWithSuggestions = wrapAllByQueryWithSuggestion(queryAllByTitle, queryAllByTitle.name, "queryAll");
-
-const [queryByTitle, getAllByTitle, getByTitle, findAllByTitle, findByTitle] = buildQueries(
-  queryAllByTitle,
-  getMultipleError,
-  getMissingError,
-);
+const [queryByTitle, getAllByTitle, getByTitle, findAllByTitle, findByTitle, queryAllByTitleWithSuggestions] =
+  buildSimpleQueries(queryAllByTitle, (title) => `with the title: ${title}.`);
 
 export {
   queryByTitle,

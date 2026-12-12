@@ -109,3 +109,5 @@ export const F_CLASS_ATTR = 1 << 27;
 export const F_ATTR_SPARE = 1 << 28;
 /** A materialized ParentNode.children snapshot needs direct child updates. */
 export const F_CHILD_ELEMENTS = 1 << 29;
+/** A second free slot. Set both high bits together to keep flags in the signed 31-bit Smi range. */
+export const F_ATTR_SPARE_2 = -1 << 30;

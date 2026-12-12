@@ -5,15 +5,7 @@ import type { ExternalNames } from "../html/forms/past-names.ts";
 import { argumentsRequired, defineHidden, hideProperty } from "../webidl-runtime.ts";
 import { checkPointArguments } from "../webidl-convert.ts";
 import { installEventHandlers } from "../events/handlers.ts";
-import {
-  DOCUMENT_NODE,
-  ELEMENT_NODE,
-  HTML_NS,
-  SVG_NS,
-  DOCUMENT_TYPE_NODE,
-  F_CONNECTED,
-  F_HAS_SHADOW,
-} from "./constants.ts";
+import { DOCUMENT_NODE, ELEMENT_NODE, HTML_NS, SVG_NS, DOCUMENT_TYPE_NODE, F_CONNECTED } from "./constants.ts";
 import { Node } from "./Node.ts";
 import type { NodeImpl } from "./NodeImpl.ts";
 import type { Element } from "./Element.ts";
@@ -30,6 +22,7 @@ import {
 } from "./create.ts";
 import {
   addToElementIndex,
+  indexConnectedElements,
   removeFromElementIndex,
   asciiLowercase,
   attr,
@@ -99,7 +92,6 @@ import {
   $shadowSeen,
   $customSeen,
   $selection,
-  $shadowRoot,
   $styleVersion,
   $templateContentsOwner,
   $treeVersion,
@@ -278,38 +270,20 @@ export class Document extends Node {
 
   /** @internal Ensure the connected id index is populated and return it. */
   _idIndex(): ElementIndex {
-    let ids = this[$ids];
-    if (ids === null) {
-      ids = new Map();
-      this[$ids] = ids;
-      this[$idScanSize] = indexIdsIn(this[$impl], ids);
-    }
     this[$idMutations] = 0;
-    return ids;
+    return this[$ids] ?? buildIdIndex(this);
   }
 
   /** @internal */
   _idAdd(el: NodeImpl): void {
-    const ids = this[$ids];
-    if (ids === null) return;
-    const m = ++this[$idMutations];
-    if (m >= 32 && m * 8 >= this[$idScanSize]) {
-      this[$ids] = null;
-      return;
-    }
-    addToElementIndex(ids, el.id, el);
+    const ids = indexForMutation(this);
+    if (ids !== null) addToElementIndex(ids, el.id, el);
   }
 
   /** @internal */
   _idRemove(el: NodeImpl): void {
-    const ids = this[$ids];
-    if (ids === null) return;
-    const m = ++this[$idMutations];
-    if (m >= 32 && m * 8 >= this[$idScanSize]) {
-      this[$ids] = null;
-      return;
-    }
-    removeFromElementIndex(ids, el.id, el);
+    const ids = indexForMutation(this);
+    if (ids !== null) removeFromElementIndex(ids, el.id, el);
   }
 
   /** @internal First connected element in document tree order with this id. */
@@ -734,19 +708,22 @@ installParentNode(Document);
 installNonElementParentNode(Document);
 installEventHandlers(Document.prototype, "document"); // GlobalEventHandlers + onreadystatechange/onvisibilitychange
 
-/** Populate `map` with every connected element in `root`'s shadow-including tree; returns connected element count. */
-function indexIdsIn(root: NodeImpl, map: ElementIndex): number {
-  let count = 0;
-  for (let n = nextElementInTree(root, root); n !== null; n = nextElementInTree(n, root)) {
-    // Connected elements only: a node in a subtree still being connected (a lookup from an
-    // earlier connected step) adds itself when connectNodes reaches it.
-    if ((n.flags & F_CONNECTED) !== 0) {
-      count++;
-      if (n.id !== "") addToElementIndex(map, n.id, n);
-    }
-    if ((n.flags & F_HAS_SHADOW) !== 0) count += indexIdsIn((n.node as Element)[$shadowRoot]![$impl], map);
+function buildIdIndex(doc: Document): ElementIndex {
+  const ids: ElementIndex = new Map();
+  doc[$ids] = ids;
+  doc[$idScanSize] = indexConnectedElements(doc[$impl], ids, "id");
+  return ids;
+}
+
+function indexForMutation(doc: Document): ElementIndex | null {
+  const ids = doc[$ids];
+  if (ids === null) return null;
+  const m = ++doc[$idMutations];
+  if (m >= 32 && m * 8 >= doc[$idScanSize]) {
+    doc[$ids] = null;
+    return null;
   }
-  return count;
+  return ids;
 }
 
 /** https://html.spec.whatwg.org/#fallback-base-url */

@@ -1,6 +1,8 @@
 // Port of @testing-library/dom src/matches.ts (MIT).
 // https://github.com/testing-library/dom-testing-library/blob/main/src/matches.ts
 
+import { classifyText, isRegExpWhitespace, normalizeText, WHITESPACE_RUN } from "../text-whitespace.ts";
+
 export type MatcherFunction = (content: string, element: any) => boolean;
 export type Matcher = MatcherFunction | RegExp | number | string;
 export type NormalizerFn = (text: string) => string;
@@ -73,113 +75,12 @@ export function matches(
   }
 }
 
-/**
- * Whether code unit `c` is matched by the RegExp `\s` class, which is also the set
- * `String.prototype.trim` removes (https://tc39.es/ecma262/#sec-compiletocharset — WhiteSpace
- * and LineTerminator).
- */
-function isRegExpWhitespace(c: number): boolean {
-  if (c <= 0x20) return c === 0x20 || (c >= 0x09 && c <= 0x0d);
-  if (c < 0xa0) return false;
-  return (
-    c === 0xa0 ||
-    c === 0x1680 ||
-    (c >= 0x2000 && c <= 0x200a) ||
-    c === 0x2028 ||
-    c === 0x2029 ||
-    c === 0x202f ||
-    c === 0x205f ||
-    c === 0x3000 ||
-    c === 0xfeff
-  );
-}
-
-/**
- * Whether `trim()` and/or `replace(/\s+/g, " ")` would change `s`. When not, the default
- * normalizer returns its input as is: text like "Row 12 label" (single spaces, nothing to trim)
- * is the common case, and the two passes would allocate two new strings per candidate node.
- */
-function changedByNormalizing(s: string, trim: boolean, collapse: boolean): boolean {
-  const last = s.length - 1;
-  let prevWhitespace = false;
-  for (let i = 0; i <= last; i++) {
-    const c = s.charCodeAt(i);
-    const ws = isRegExpWhitespace(c);
-    if (ws) {
-      if (trim && (i === 0 || i === last)) return true;
-      if (collapse && (prevWhitespace || c !== 0x20)) return true;
-    }
-    prevWhitespace = ws;
-  }
-  return false;
-}
-
-/**
- * Classifies `s` for the default normalizer (`trim: true, collapseWhitespace: true`):
- * 0 = pure printable ASCII (no chars >= 0x80) and already normalized
- * 1 = contains non-ASCII chars, already normalized
- * 2 = needs `.trim().replace(/\s+/g, " ")`
- */
-function classifyDefault(s: string): number {
-  const len = s.length;
-  if (len === 0) return 0;
-  let nonAscii = false;
-  const c0 = s.charCodeAt(0);
-  if (c0 <= 0x20 || c0 >= 0x80) {
-    if (c0 <= 0x20 || c0 >= 0xa0) {
-      if (isRegExpWhitespace(c0)) return 2;
-    }
-    if (c0 >= 0x80) nonAscii = true;
-  }
-  const cl = s.charCodeAt(len - 1);
-  if (cl <= 0x20 || cl >= 0x80) {
-    if (cl <= 0x20 || cl >= 0xa0) {
-      if (isRegExpWhitespace(cl)) return 2;
-    }
-    if (cl >= 0x80) nonAscii = true;
-  }
-  let prevSpace = false;
-  for (let i = 1; i < len - 1; i++) {
-    const c = s.charCodeAt(i);
-    if (c > 0x20 && c < 0x80) {
-      prevSpace = false;
-      continue;
-    }
-    if (c === 0x20) {
-      if (prevSpace) return 2;
-      prevSpace = true;
-    } else if (c >= 0x80) {
-      if (c >= 0xa0 && isRegExpWhitespace(c)) return 2;
-      nonAscii = true;
-      prevSpace = false;
-    } else if (isRegExpWhitespace(c)) {
-      return 2;
-    } else {
-      prevSpace = false;
-    }
-  }
-  return nonAscii ? 1 : 0;
-}
-
-const WHITESPACE_RUN = /\s+/g;
-
 export function getDefaultNormalizer({
   trim = true,
   collapseWhitespace = true,
 }: DefaultNormalizerOptions = {}): NormalizerFn {
-  if (trim && collapseWhitespace) {
-    return (text) => {
-      if (classifyDefault(text) !== 2) return text;
-      return text.trim().replace(WHITESPACE_RUN, " ");
-    };
-  }
-  return (text) => {
-    if (!changedByNormalizing(text, trim, collapseWhitespace)) return text;
-    let normalizedText = text;
-    normalizedText = trim ? normalizedText.trim() : normalizedText;
-    normalizedText = collapseWhitespace ? normalizedText.replace(WHITESPACE_RUN, " ") : normalizedText;
-    return normalizedText;
-  };
+  if (!collapseWhitespace) return trim ? (text) => text.trim() : (text) => text;
+  return (text) => normalizeText(text, trim);
 }
 
 const defaultNormalizer = getDefaultNormalizer();
@@ -251,7 +152,7 @@ export function textMatcher(
           if (typeof textToMatch !== "string") return false;
           if (nLen === 0) return true;
           if (ascii && textToMatch.length < nLen) return false;
-          const kind = classifyDefault(textToMatch);
+          const kind = classifyText(textToMatch);
           // ASCII text lowercases to ASCII text.
           if (kind === 0) {
             if (!ascii) return false;
@@ -286,7 +187,7 @@ export function textMatcher(
     }
     if (typeof matcher === "string" || typeof matcher === "number") {
       const m = String(matcher);
-      if (classifyDefault(m) === 2) return () => false;
+      if (classifyText(m) === 2) return () => false;
       const length = m.length;
       const first = m.charCodeAt(0);
       const last = m.charCodeAt(length - 1);

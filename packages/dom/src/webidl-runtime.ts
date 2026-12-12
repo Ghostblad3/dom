@@ -36,11 +36,7 @@ export function defineInterfaceShape(
   ctor: Ctor & { name: string },
   required: Readonly<Record<string, number>> = {},
 ): void {
-  Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: ctor.name, configurable: true });
-  setLength(
-    ctor as unknown as Function,
-    Object.hasOwn(required, "constructor") ? required["constructor" as string] : 0,
-  );
+  setToStringTag(ctor, Object.hasOwn(required, "constructor") ? required["constructor" as string] : 0);
   for (const target of [ctor.prototype, ctor]) {
     for (const key of Object.getOwnPropertyNames(target)) {
       if (key === "constructor" || key === "prototype" || key === "length" || key === "name") continue;
@@ -58,30 +54,22 @@ export function defineInterfaceShape(
  * class syntax puts nothing on the prototype, so `video.HAVE_ENOUGH_DATA` would be undefined.
  */
 export function defineConstants(ctor: Ctor, constants: Readonly<Record<string, number>>): void {
-  for (const name of Object.keys(constants)) {
-    const d = { value: constants[name], writable: false, enumerable: true, configurable: false };
-    Object.defineProperty(ctor, name, d);
-    Object.defineProperty(ctor.prototype, name, d);
+  for (const name of Object.keys(constants)) defineConstant(ctor, name, constants[name], true);
+}
+
+/** Copy static constants to the prototype. Some interfaces keep writable constructor fields. */
+export function exposeConstants(ctor: Ctor, lockStatics = true): void {
+  const fields = ctor as Record<string, unknown>;
+  for (const key of Object.keys(fields)) {
+    const value = fields[key];
+    if (typeof value === "number" && /^[A-Z_]+$/.test(key)) defineConstant(ctor, key, value, lockStatics);
   }
 }
 
-/**
- * Copies an interface's own upper-case static constant fields to its prototype and locks both
- * sides as non-writable, enumerable, non-configurable WebIDL constants.
- */
-export function exposeConstants(ctor: Ctor): void {
-  for (const key of Object.getOwnPropertyNames(ctor)) {
-    if (/^[A-Z_]+$/.test(key)) {
-      const d = {
-        value: (ctor as Record<string, unknown>)[key],
-        writable: false,
-        enumerable: true,
-        configurable: false,
-      };
-      Object.defineProperty(ctor, key, d);
-      Object.defineProperty(ctor.prototype, key, d);
-    }
-  }
+function defineConstant(ctor: Ctor, name: string, value: number, lockStatic: boolean): void {
+  const d = { value, writable: false, enumerable: true, configurable: false };
+  if (lockStatic) Object.defineProperty(ctor, name, d);
+  Object.defineProperty(ctor.prototype, name, d);
 }
 
 /**

@@ -7,7 +7,6 @@ import {type Instance} from '../setup/index.ts'
 import {type EventType, type EventTypeInit} from './types.ts'
 import {behavior, type BehaviorPlugin} from './behavior/index.ts'
 import {wrapEvent} from './wrapEvent.ts'
-import {isKeyboardEvent, isMouseEvent} from './eventMap.ts'
 import {createEvent} from './createEvent.ts'
 
 export function dispatchUIEvent<K extends EventType>(
@@ -17,13 +16,7 @@ export function dispatchUIEvent<K extends EventType>(
   init?: EventTypeInit<K>,
   preventDefault: boolean = false,
 ) {
-  // Upstream merges `{...init, ...getUIEventModifiers()}`; createEvent writes the modifiers into
-  // the init copy it makes anyway (same members, same precedence: modifiers win).
-  const modifiers =
-    isMouseEvent(type) || isKeyboardEvent(type) ? this.system : undefined
-
-  const event = createEvent(type, target, init, modifiers)
-
+  const event = createEvent(type, target, init, this)
   return dispatchEvent.call(this, target, event, preventDefault)
 }
 
@@ -34,50 +27,46 @@ export function dispatchEvent(
   preventDefault: boolean = false,
 ) {
   const type = event.type as EventType
-  const behaviorImplementation = preventDefault
-    ? () => {}
+  const runDefault = preventDefault
+    ? undefined
     : (behavior[type] as BehaviorPlugin<EventType> | undefined)?.(
         event,
         target,
         this,
       )
 
-  if (behaviorImplementation) {
-    // On @ctrl/dom the event carries a flag that makes dispatch skip the DOM's own activation
-    // behavior, which upstream gets by canceling the event up front and faking
-    // `defaultPrevented`/`preventDefault` with two own properties per event (below, still used for
-    // another DOM's events). The canceled flag is then the listeners' own, and dispatchEvent's
-    // result says whether one of them set it (docs/deviations.md lists where that differs from
-    // upstream's count of `preventDefault()` calls; test/event/default-prevented.test.ts).
-    if (suppressActivation(event)) {
-      const notPrevented = wrapEvent(() => target.dispatchEvent(event), target)
-      if (notPrevented) {
-        behaviorImplementation()
-      }
-      return notPrevented
-    }
-
-    event.preventDefault()
-    let defaultPrevented = false
-    Object.defineProperty(event, 'defaultPrevented', {
-      get: () => defaultPrevented,
-    })
-    Object.defineProperty(event, 'preventDefault', {
-      value: () => {
-        defaultPrevented = event.cancelable
-      },
-    })
-
-    wrapEvent(() => target.dispatchEvent(event), target)
-
-    if (!defaultPrevented as boolean) {
-      behaviorImplementation()
-    }
-
-    return !defaultPrevented
+  // Our event can skip native activation without changing what listeners see.
+  // Other DOMs need the upstream defaultPrevented shim (docs/deviations.md).
+  if ((preventDefault || runDefault) && !suppressActivation(event)) {
+    return dispatchWithoutActivation(target, event, runDefault)
   }
+  const allowed = dispatchWrapped(target, event)
+  if (allowed && runDefault) runDefault()
+  return allowed
+}
 
+function dispatchWrapped(target: Element, event: Event) {
   return wrapEvent(() => target.dispatchEvent(event), target)
+}
+
+function dispatchWithoutActivation(
+  target: Element,
+  event: Event,
+  runDefault: void | (() => void),
+) {
+  event.preventDefault()
+  let defaultPrevented = false
+  Object.defineProperty(event, 'defaultPrevented', {
+    get: () => defaultPrevented,
+  })
+  Object.defineProperty(event, 'preventDefault', {
+    value: () => {
+      defaultPrevented = event.cancelable
+    },
+  })
+  dispatchWrapped(target, event)
+  if (!defaultPrevented && runDefault) runDefault()
+  return !defaultPrevented
 }
 
 export function dispatchDOMEvent<K extends EventType>(
@@ -85,6 +74,5 @@ export function dispatchDOMEvent<K extends EventType>(
   type: K,
   init?: EventTypeInit<K>,
 ) {
-  const event = createEvent(type, target, init)
-  wrapEvent(() => target.dispatchEvent(event), target)
+  dispatchWrapped(target, createEvent(type, target, init))
 }

@@ -65,7 +65,10 @@ function parseActions(pointerMap: pointerKey[], input: PointerInput) {
   return actions
 }
 
-async function performActions(instance: Instance, actions: PointerAction[]) {
+export async function performActions(
+  instance: Instance,
+  actions: PointerAction[],
+) {
   // Pop completed actions so a pending delay only keeps future targets alive.
   actions.reverse()
   while (actions.length) {

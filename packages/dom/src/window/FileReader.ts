@@ -5,6 +5,7 @@
 
 import { EventTarget } from "../events/EventTarget.ts";
 import { defineEventHandlers } from "../events/handlers.ts";
+import { exposeConstants } from "../webidl-runtime.ts";
 import { eventInterface } from "./interfaces.ts";
 import { $error, $generation, $readyState, $result } from "../keys.ts";
 
@@ -127,13 +128,7 @@ export class FileReader extends EventTarget {
 
 // https://w3c.github.io/FileAPI/#dfn-onloadstart and siblings
 defineEventHandlers(FileReader.prototype, ["loadstart", "progress", "load", "abort", "error", "loadend"]);
-for (const [name, value] of [
-  ["EMPTY", 0],
-  ["LOADING", 1],
-  ["DONE", 2],
-] as const) {
-  Object.defineProperty(FileReader.prototype, name, { value, enumerable: true });
-}
+exposeConstants(FileReader, false);
 
 /** https://w3c.github.io/FileAPI/#packaging-data */
 function packageData(

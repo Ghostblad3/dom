@@ -170,6 +170,14 @@ function namedList(form: NodeImpl, name: string, images: boolean): RadioNodeList
 /** Forms with fewer controls are scanned: the scan is cheaper than a Map until about here. */
 const INDEX_FROM = 32;
 
+// Keep the same array shape before and after the first named lookup.
+interface ControlNames {
+  version: number;
+  maxLength: number;
+  index: Map<string, NodeImpl | null> | null;
+}
+const controlNames = new WeakMap<FormControlsSnapshot, ControlNames>();
+
 /**
  * The control(s) of `form` with ID or name `name`: https://html.spec.whatwg.org/#dom-form-nameditem
  * and https://html.spec.whatwg.org/#dom-htmlformcontrolscollection-nameditem.
@@ -185,24 +193,33 @@ export function namedControl(
   controls: FormControlsSnapshot,
   name: string,
 ): NodeImpl | RadioNodeList | null {
+  let names: ControlNames | undefined;
   if (controls.length >= INDEX_FROM) {
     const doc = form.doc;
     flushBlankedName(doc);
     const version = doc[$controlNamesVersion];
-    if (controls.namesVersion === version) {
-      const match = (controls.names ??= controlsByName(controls)).get(name);
+    names = controlNames.get(controls);
+    if (names?.version === version) {
+      if (name.length > names.maxLength) return null;
+      const match = (names.index ??= controlsByName(controls)).get(name);
       if (match === undefined) return null;
       return match ?? namedList(form, name, false);
     }
-    controls.namesVersion = version;
-    controls.names = null;
+    // The first scan can rule out later misses (e.g. React's listener keys)
+    // without building an index. A duplicate can end the scan early.
+    names = { version, maxLength: Infinity, index: null };
+    controlNames.set(controls, names);
   }
   let first: NodeImpl | null = null;
+  let maxLength = 0;
   for (const c of controls) {
-    if (c.id !== name && attr(c, "name") !== name) continue;
+    const field = attr(c, "name");
+    if (names) maxLength = Math.max(maxLength, c.id.length, field?.length ?? 0);
+    if (c.id !== name && field !== name) continue;
     if (first !== null) return namedList(form, name, false);
     first = c;
   }
+  if (names) names.maxLength = maxLength;
   return first;
 }
 

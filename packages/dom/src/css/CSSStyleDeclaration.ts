@@ -48,6 +48,23 @@ export interface DeclarationOwnerRule {
   _restrict(block: DeclBlock): boolean;
 }
 
+/** Custom properties and named longhands share the same normalized write and index update. */
+function writeNormalized(
+  style: CSSStyleDeclaration,
+  name: string,
+  value: string,
+  important: boolean,
+  family: number,
+  bit: number,
+): void {
+  if (activeObservers !== 0) style._syncBeforeObservedMutation();
+  const block = style[$block];
+  const change = block.putKnown(name, value, important, family, bit);
+  if (change === 0) return;
+  if (change === 2) style._appendIndex(block, name);
+  style._changedAfterSync();
+}
+
 export class CSSStyleDeclaration {
   /** Inline style owner element, or null. */
   declare [$owner]: Element | null;
@@ -246,18 +263,13 @@ export class CSSStyleDeclaration {
     if (rule !== null && !rule._accepts(p, important)) return;
     // https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-setproperty step 9: only an
     // actual change updates the style attribute (no mutation record for the same value).
-    const block = this[$block];
     if (isCustom) {
       const normV = normalizeCustom(v);
-      if (normV === null) return;
-      if (activeObservers !== 0) this._syncBeforeObservedMutation();
-      const change = block.putKnown(p, normV, important, 0, nameBit(p));
-      if (change === 0) return;
-      if (change === 2) this._appendIndex(block, p);
-      this._changedAfterSync();
+      if (normV !== null) writeNormalized(this, p, normV, important, 0, nameBit(p));
       return;
     }
     if (activeObservers !== 0) this._syncBeforeObservedMutation();
+    const block = this[$block];
     block.dirty = false;
     if (block.setValue(p, v, important, false) && block.dirty) this._changed();
   }
@@ -346,13 +358,7 @@ export class CSSStyleDeclaration {
       return;
     }
     const normalized = normalizeLonghandWithEntry(canonical, v, norm);
-    if (normalized === null) return;
-    if (activeObservers !== 0) this._syncBeforeObservedMutation();
-    const block = this[$block];
-    const change = block.putKnown(canonical, normalized, false, family, bit);
-    if (change === 0) return;
-    if (change === 2) this._appendIndex(block, canonical);
-    this._changedAfterSync();
+    if (normalized !== null) writeNormalized(this, canonical, normalized, false, family, bit);
   }
 
   /** Fast `_setNamed` for expanded shorthands with closure-cached longhands list and expansion memo. */

@@ -19,17 +19,13 @@ function getDefaultKeyIndex(): KeyIndex {
     const byKey = new Map<string, keyboardKey>()
     const byKeyLower = new Map<string, keyboardKey>()
     const byCodeLower = new Map<string, keyboardKey>()
-    for (let i = 0; i < defaultKeyMap.length; i++) {
+    // Reverse order gives the first definition precedence without a has()
+    // lookup before every insertion.
+    for (let i = defaultKeyMap.length - 1; i >= 0; i--) {
       const def = defaultKeyMap[i]
-      if (def.key !== undefined) {
-        if (!byKey.has(def.key)) byKey.set(def.key, def)
-        const kl = def.key.toLowerCase()
-        if (!byKeyLower.has(kl)) byKeyLower.set(kl, def)
-      }
-      if (def.code !== undefined) {
-        const cl = def.code.toLowerCase()
-        if (!byCodeLower.has(cl)) byCodeLower.set(cl, def)
-      }
+      byKey.set(def.key, def)
+      byKeyLower.set(def.key.toLowerCase(), def)
+      byCodeLower.set(def.code.toLowerCase(), def)
     }
     defaultKeyIndex = {byKey, byKeyLower, byCodeLower}
   }

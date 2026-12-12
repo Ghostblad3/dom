@@ -1,12 +1,7 @@
 // Port of @testing-library/dom src/queries/alt-text.ts (MIT).
 // https://github.com/testing-library/dom-testing-library/blob/main/src/queries/alt-text.ts
 
-import {
-  queryAllByAttribute,
-  wrapAllByQueryWithSuggestion,
-  buildQueries,
-  type GetErrorFunction,
-} from "../query-helpers.ts";
+import { queryAllByAttribute, buildSimpleQueries } from "../query-helpers.ts";
 import { checkContainerType, NO_OPTIONS } from "../helpers.ts";
 import type { Matcher, MatcherOptions } from "../matches.ts";
 
@@ -18,19 +13,14 @@ function queryAllByAltText(container: any, alt: Matcher, options: MatcherOptions
   return queryAllByAttribute("alt", container, alt, options).filter((node) => VALID_TAG_REGEXP.test(node.tagName));
 }
 
-const getMultipleError: GetErrorFunction<[unknown]> = (c, alt) => `Found multiple elements with the alt text: ${alt}`;
-const getMissingError: GetErrorFunction<[unknown]> = (c, alt) => `Unable to find an element with the alt text: ${alt}`;
-
-const queryAllByAltTextWithSuggestions = wrapAllByQueryWithSuggestion(
-  queryAllByAltText,
-  queryAllByAltText.name,
-  "queryAll",
-);
-const [queryByAltText, getAllByAltText, getByAltText, findAllByAltText, findByAltText] = buildQueries(
-  queryAllByAltText,
-  getMultipleError,
-  getMissingError,
-);
+const [
+  queryByAltText,
+  getAllByAltText,
+  getByAltText,
+  findAllByAltText,
+  findByAltText,
+  queryAllByAltTextWithSuggestions,
+] = buildSimpleQueries(queryAllByAltText, (alt) => `with the alt text: ${alt}`);
 
 export {
   queryByAltText,

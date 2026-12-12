@@ -1,11 +1,27 @@
 // Ported from @testing-library/user-event v14.6.14 (MIT)
 // https://github.com/testing-library/user-event/blob/v14.6.14/src/event/eventMap.ts
 //
-// Ours: the entries share their `defaultInit` objects (read-only: createEvent passes them to
-// constructors and reads their members) and are built by one helper, instead of a separate
-// literal per event type.
+// Entries with the same constructor and dispatch flags share read-only metadata.
 
-import {type EventType} from './types.ts'
+import {
+  NativeClipboardEvent,
+  NativeEvent,
+  NativeFocusEvent,
+  NativeInputEvent,
+  NativeKeyboardEvent,
+  NativeMouseEvent,
+  NativePointerEvent,
+} from '../ctrl-dom.ts'
+
+const NATIVE_CTORS = {
+  Event: NativeEvent,
+  FocusEvent: NativeFocusEvent,
+  ClipboardEvent: NativeClipboardEvent,
+  InputEvent: NativeInputEvent,
+  KeyboardEvent: NativeKeyboardEvent,
+  MouseEvent: NativeMouseEvent,
+  PointerEvent: NativePointerEvent,
+}
 
 const bubblesCancelableComposed = {
   bubbles: true,
@@ -24,59 +40,63 @@ const composedOnly = {
 } as const
 const uncomposed = {bubbles: false, cancelable: false} as const
 
-/** One entry: the interface createEvent constructs and the EventInit it passes. */
-function entry<const I extends string, const D extends object>(
-  EventType: I,
-  defaultInit: D,
-) {
-  return {EventType, defaultInit}
+// Resolve static metadata once. Tests can replace the window constructor at any time.
+function entry<
+  const I extends keyof typeof NATIVE_CTORS,
+  const D extends object,
+>(EventType: I, defaultInit: D) {
+  return {
+    EventType,
+    defaultInit,
+    nativeCtor: NATIVE_CTORS[EventType],
+    usesModifiers:
+      EventType === 'MouseEvent' ||
+      EventType === 'PointerEvent' ||
+      EventType === 'KeyboardEvent',
+  }
 }
+
+const pointer = entry('PointerEvent', bubblesCancelableComposed)
+const pointerBoundary = entry('PointerEvent', uncomposed)
+const mouse = entry('MouseEvent', bubblesCancelableComposed)
+const mouseBoundary = entry('MouseEvent', composedOnly)
+const keyboard = entry('KeyboardEvent', bubblesCancelableComposed)
+const clipboard = entry('ClipboardEvent', bubblesCancelableComposed)
+const focus = entry('FocusEvent', composedOnly)
+const bubblingFocus = entry('FocusEvent', bubblesComposed)
 
 export const eventMap = {
-  auxclick: entry('PointerEvent', bubblesCancelableComposed),
+  auxclick: pointer,
   beforeinput: entry('InputEvent', bubblesCancelableComposed),
-  blur: entry('FocusEvent', composedOnly),
-  click: entry('PointerEvent', bubblesCancelableComposed),
-  contextmenu: entry('PointerEvent', bubblesCancelableComposed),
-  copy: entry('ClipboardEvent', bubblesCancelableComposed),
+  blur: focus,
+  click: pointer,
+  contextmenu: pointer,
+  copy: clipboard,
   change: entry('Event', {bubbles: true, cancelable: false}),
-  cut: entry('ClipboardEvent', bubblesCancelableComposed),
-  dblclick: entry('MouseEvent', bubblesCancelableComposed),
-  focus: entry('FocusEvent', composedOnly),
-  focusin: entry('FocusEvent', bubblesComposed),
-  focusout: entry('FocusEvent', bubblesComposed),
-  keydown: entry('KeyboardEvent', bubblesCancelableComposed),
-  keypress: entry('KeyboardEvent', bubblesCancelableComposed),
-  keyup: entry('KeyboardEvent', bubblesCancelableComposed),
-  paste: entry('ClipboardEvent', bubblesCancelableComposed),
+  cut: clipboard,
+  dblclick: mouse,
+  focus,
+  focusin: bubblingFocus,
+  focusout: bubblingFocus,
+  keydown: keyboard,
+  keypress: keyboard,
+  keyup: keyboard,
+  paste: clipboard,
   input: entry('InputEvent', bubblesComposed),
-  mousedown: entry('MouseEvent', bubblesCancelableComposed),
-  mouseenter: entry('MouseEvent', composedOnly),
-  mouseleave: entry('MouseEvent', composedOnly),
-  mousemove: entry('MouseEvent', bubblesCancelableComposed),
-  mouseout: entry('MouseEvent', bubblesCancelableComposed),
-  mouseover: entry('MouseEvent', bubblesCancelableComposed),
-  mouseup: entry('MouseEvent', bubblesCancelableComposed),
-  pointerover: entry('PointerEvent', bubblesCancelableComposed),
-  pointerenter: entry('PointerEvent', uncomposed),
-  pointerdown: entry('PointerEvent', bubblesCancelableComposed),
-  pointermove: entry('PointerEvent', bubblesCancelableComposed),
-  pointerup: entry('PointerEvent', bubblesCancelableComposed),
+  mousedown: mouse,
+  mouseenter: mouseBoundary,
+  mouseleave: mouseBoundary,
+  mousemove: mouse,
+  mouseout: mouse,
+  mouseover: mouse,
+  mouseup: mouse,
+  pointerover: pointer,
+  pointerenter: pointerBoundary,
+  pointerdown: pointer,
+  pointermove: pointer,
+  pointerup: pointer,
   pointercancel: entry('PointerEvent', bubblesComposed),
-  pointerout: entry('PointerEvent', bubblesCancelableComposed),
-  pointerleave: entry('PointerEvent', uncomposed),
+  pointerout: pointer,
+  pointerleave: pointerBoundary,
   submit: entry('Event', {bubbles: true, cancelable: true}),
-}
-
-function getEventClass(type: EventType) {
-  return eventMap[type].EventType
-}
-
-const mouseEvents = ['MouseEvent', 'PointerEvent']
-export function isMouseEvent(type: EventType) {
-  return mouseEvents.includes(getEventClass(type))
-}
-
-export function isKeyboardEvent(type: EventType) {
-  return getEventClass(type) === 'KeyboardEvent'
 }

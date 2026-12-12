@@ -4,13 +4,24 @@ import userEvent, { type UserEvent } from "@ctrl/dom/user-event";
 import "@ctrl/dom/jest-dom/vitest";
 import { expect, expectTypeOf } from "vitest";
 import { createWindow, type Window } from "@ctrl/dom";
+import { DOM_MODULES } from "@ctrl/dom/internal";
+import { getRole } from "@ctrl/dom/aria";
+import cjs = require("@ctrl/dom");
+import internal = require("@ctrl/dom/internal");
+import actions = require("@ctrl/dom/user-event");
+import queries = require("@ctrl/dom/testing-library");
 
 const result = render(null);
 expectTypeOf(result).toExtend<RenderResult>();
 expectTypeOf(result.rerender).parameter(0).not.toBeAny();
 expectTypeOf(renderHook(() => 1).result.current).toEqualTypeOf<number>();
 expectTypeOf(userEvent.setup()).toEqualTypeOf<UserEvent>();
+expectTypeOf(actions.userEvent).toEqualTypeOf<typeof userEvent>();
+expectTypeOf(queries.screen).toEqualTypeOf<typeof screen>();
 expectTypeOf(createWindow).returns.toEqualTypeOf<Window>();
+expectTypeOf(cjs.createWindow).returns.toEqualTypeOf<Window>();
+expectTypeOf(internal.DOM_MODULES).toEqualTypeOf<typeof DOM_MODULES>();
+getRole(cjs.createWindow().document.documentElement!);
 expectTypeOf(screen.getByRole).returns.toEqualTypeOf<HTMLElement>();
 
 expect(screen.getByRole("button")).toBeInTheDocument();

@@ -156,68 +156,57 @@ export class DeclBlock {
    * Returns 0 if unchanged, 1 if updated in place, 2 if appended.
    */
   putKnown(name: string, value: string, important: boolean, family: number, bit: number): number {
-    let i =
-      family === 0
-        ? (this.plainMask & bit) === 0
-          ? -1
-          : this.indexOf(name)
-        : (this.families & family) === 0
-          ? -1
-          : this.indexOf(name);
+    let i = this.indexOfKnown(name, family, bit);
     if (i !== -1 && this.logical !== 0 && this.setMovesToEnd(name, i)) {
       this.removeAt(i);
       i = -1;
     }
     if (i === -1) {
-      if (this.spliceIdx !== -1) {
-        // A large block lands the edit so the append serializes onto the cached text (serializeAppended).
-        if (this.names.length > SPLICE_FLUSH_MIN) this.flushSplice();
-        else {
-          this.serializedCount = -1;
-          this.spliceIdx = -1;
-        }
-      }
-      this.names.push(name);
-      this.values.push(value);
-      if (important) this.markImportant(this.names.length - 1);
-      if (family === 0) {
-        this.plainMask |= bit;
-        if (this.logical === 0) this.logical = -1;
-      } else this.families |= family;
-      this.pendingState = -1;
+      if (this.spliceIdx !== -1) this.finishSplice();
+      this.appendDeclaration(name, value, important, family, bit);
       this.dirty = true;
       return 2;
     }
-    const oldImp = this.important !== null && this.important[i] === true;
+    const oldImp = this.isImportant(i);
     if (this.values[i] === value && oldImp === important) return 0;
-    // A declaration outside every shorthand family is serialized on its own whatever its value,
-    // so in a plain serialization only its own text changes. Record the splice lazily instead
-    // of slicing `serialized` on every write: when no read happens between writes to different
-    // properties of a small block, the second write simply invalidates without ever allocating a
-    // string. A large block lands the first edit instead, since serializing it again costs more.
     if (this.serializedCount === this.names.length && this.serializedPlain && family === 0) {
-      if (this.spliceIdx === -1) {
-        this.spliceIdx = i;
-        this.spliceOldLen = name.length + this.values[i].length + (oldImp ? 14 : 3);
-      } else if (this.spliceIdx !== i) {
-        if (this.names.length > SPLICE_FLUSH_MIN) {
-          this.flushSplice();
-          this.spliceIdx = i;
-          this.spliceOldLen = name.length + this.values[i].length + (oldImp ? 14 : 3);
-        } else {
-          this.serializedCount = -1;
-          this.spliceIdx = -1;
-        }
-      }
+      this.deferSplice(i, oldImp);
     } else {
-      this.serializedCount = -1;
-      this.spliceIdx = -1;
+      this.invalidateSerialization();
     }
     this.values[i] = value;
     if (important) this.markImportant(i);
     else if (oldImp) this.important![i] = false;
     this.dirty = true;
     return 1;
+  }
+
+  private indexOfKnown(name: string, family: number, bit: number): number {
+    const mask = family === 0 ? this.plainMask & bit : this.families & family;
+    return mask === 0 ? -1 : this.indexOf(name);
+  }
+
+  private invalidateSerialization(): void {
+    this.serializedCount = -1;
+    this.spliceIdx = -1;
+  }
+
+  // A second edit to a different property or an append needs the previous edit settled.
+  // Rebuilding small blocks on read is cheaper than splicing on every write.
+  private finishSplice(): void {
+    if (this.names.length > SPLICE_FLUSH_MIN) this.flushSplice();
+    else this.invalidateSerialization();
+  }
+
+  private deferSplice(i: number, important: boolean): void {
+    // Repeated edits to the same declaration keep its original serialized length.
+    if (this.spliceIdx === i) return;
+    if (this.spliceIdx !== -1) {
+      this.finishSplice();
+      if (this.serializedCount === -1) return;
+    }
+    this.spliceIdx = i;
+    this.spliceOldLen = this.names[i].length + this.values[i].length + (important ? 14 : 3);
   }
 
   /**
@@ -250,26 +239,15 @@ export class DeclBlock {
   putParsed(name: string, value: string, important: boolean): void {
     const fam = shorthandFamily(name);
     const bit = fam === 0 ? nameBit(name) : 0;
-    const i =
-      fam === 0
-        ? (this.plainMask & bit) === 0
-          ? -1
-          : this.indexOf(name)
-        : (this.families & fam) === 0
-          ? -1
-          : this.indexOf(name);
+    const i = this.indexOfKnown(name, fam, bit);
     if (i !== -1) {
       if (this.isImportant(i) && !important) return;
-      this.names.splice(i, 1);
-      this.values.splice(i, 1);
-      this.important?.splice(i, 1);
-      if (i < this.namesSynced) this.namesSynced = i;
-      this.serializedCount = -1;
-      this.spliceIdx = -1;
-    } else if (this.spliceIdx !== -1) {
-      this.serializedCount = -1;
-      this.spliceIdx = -1;
-    }
+      this.deleteDeclaration(i);
+    } else if (this.spliceIdx !== -1) this.invalidateSerialization();
+    this.appendDeclaration(name, value, important, fam, bit);
+  }
+
+  private appendDeclaration(name: string, value: string, important: boolean, fam: number, bit: number): void {
     this.names.push(name);
     this.values.push(value);
     if (important) this.markImportant(this.names.length - 1);
@@ -314,8 +292,7 @@ export class DeclBlock {
 
   /** Removes `name` using precomputed `family` and `bit`; returns true if it was present. */
   removeOneKnown(name: string, family: number, bit: number): boolean {
-    if (family === 0 ? (this.plainMask & bit) === 0 : (this.families & family) === 0) return false;
-    const i = this.indexOf(name);
+    const i = this.indexOfKnown(name, family, bit);
     if (i === -1) return false;
     this.removeAt(i);
     return true;
@@ -323,14 +300,17 @@ export class DeclBlock {
 
   /** Removes the declaration at `i`. */
   removeAt(i: number): void {
+    this.dirty = true;
+    this.deleteDeclaration(i);
+  }
+
+  private deleteDeclaration(i: number): void {
     this.names.splice(i, 1);
     this.values.splice(i, 1);
     this.important?.splice(i, 1);
-    this.dirty = true;
     this.pendingState = -1;
     if (i < this.namesSynced) this.namesSynced = i;
-    this.serializedCount = -1;
-    this.spliceIdx = -1;
+    this.invalidateSerialization();
   }
 
   /**
@@ -443,8 +423,7 @@ export class DeclBlock {
     this.plainMask = -1;
     this.logical = -1;
     this.pendingState = -1;
-    this.serializedCount = -1;
-    this.spliceIdx = -1;
+    this.invalidateSerialization();
     this.dirty = true;
     return true;
   }
@@ -472,8 +451,7 @@ export class DeclBlock {
     this.namesSynced = 0;
     this.dirty = true;
     this.pendingState = -1;
-    this.serializedCount = -1;
-    this.spliceIdx = -1;
+    this.invalidateSerialization();
     return true;
   }
 
@@ -490,8 +468,8 @@ export class DeclBlock {
       for (let j = 0; j < this.names.length; j++) if (covered.has(this.names[j])) return "";
       return priority ? (this.isImportant(i) ? "important" : "") : this.values[i];
     }
+    if (!canCoverAll(this.names.length)) return "";
     const longhands = allLonghands();
-    if (this.names.length < longhands.length) return "";
     const index = new Map<string, number>();
     for (let j = 0; j < this.names.length; j++) index.set(this.names[j], j);
     let keyword = "";
@@ -540,37 +518,40 @@ export class DeclBlock {
     const fam = entry.family;
     const vals = entry.vals;
     if ((this.families & fam) === 0) {
-      // Fast path: no declaration of this shorthand's family exists yet, so skip all
-      // indexOf scans and extend the cached serialization directly when up to date.
-      const names = this.names;
-      const values = this.values;
-      const from = names.length;
-      const len = longhands.length;
-      for (let i = 0; i < len; i++) {
-        names.push(longhands[i]);
-        values.push(vals[i]);
-      }
-      if (important) {
-        const imp = (this.important ??= new Array<boolean>(from + len));
-        for (let i = 0; i < len; i++) imp[from + i] = true;
-      }
-      this.families |= fam;
-      this.dirty = true;
-      if (this.spliceIdx !== -1) {
-        this.serializedCount = -1;
-        this.spliceIdx = -1;
-      } else if (!parsing && this.serializedCount === from && entry.serialized !== "") {
-        const piece = important ? entry.serializedImportant : entry.serialized;
-        this.serialized = this.serialized === "" ? piece : this.serialized + " " + piece;
-        this.serializedCount = names.length;
-        this.serializedPlain = false;
-        if (this.serializedFamilies !== -1) this.serializedFamilies |= fam;
-      }
+      this.appendShorthand(entry, longhands, important, parsing);
       return true;
     }
     this.removeOne(property);
     for (let i = 0; i < longhands.length; i++) this.putOrParsed(longhands[i], vals[i], important, parsing);
     return true;
+  }
+
+  private appendShorthand(entry: ShorthandCacheEntry, longhands: string[], important: boolean, parsing: boolean): void {
+    // Fast path: no declaration of this shorthand's family exists yet, so skip all
+    // indexOf scans and extend the cached serialization directly when up to date.
+    const names = this.names;
+    const values = this.values;
+    const from = names.length;
+    const len = longhands.length;
+    for (let i = 0; i < len; i++) {
+      names.push(longhands[i]);
+      values.push(entry.vals[i]);
+    }
+    if (important) {
+      const imp = (this.important ??= new Array<boolean>(from + len));
+      for (let i = 0; i < len; i++) imp[from + i] = true;
+    }
+    this.families |= entry.family;
+    this.dirty = true;
+    if (this.spliceIdx !== -1) {
+      this.invalidateSerialization();
+    } else if (!parsing && this.serializedCount === from && entry.serialized !== "") {
+      const piece = important ? entry.serializedImportant : entry.serialized;
+      this.serialized = this.serialized === "" ? piece : this.serialized + " " + piece;
+      this.serializedCount = names.length;
+      this.serializedPlain = false;
+      if (this.serializedFamilies !== -1) this.serializedFamilies |= entry.family;
+    }
   }
 
   putOrParsed(name: string, value: string, important: boolean, parsing: boolean): void {
@@ -608,21 +589,19 @@ export class DeclBlock {
   getPropertyValue(property: string): string {
     property = canonicalPropertyName(property);
     const fam = shorthandFamily(property);
-    if (fam === 0 ? (this.plainMask & nameBit(property)) !== 0 : (this.families & fam) !== 0) {
-      const i = this.indexOf(property);
-      if (i !== -1) {
-        // Only a block with shorthand families can hold an expanded shorthand kept as one declaration.
-        if (this.families !== 0 && this.pendingShorthandSplit(property, this.values[i])) return "";
-        return this.values[i];
-      }
+    const i = this.indexOfKnown(property, fam, fam === 0 ? nameBit(property) : 0);
+    if (i !== -1) {
+      // Only a block with shorthand families can hold an expanded shorthand kept as one declaration.
+      if (this.families !== 0 && this.pendingShorthandSplit(property, this.values[i])) return "";
+      return this.values[i];
     }
     const longhands = longhandsOf(property);
     if (longhands === undefined) return property === "all" ? this.allValue(false) : "";
     if ((this.families & shorthandFamily(longhands[0])) === 0) return "";
     const vals: string[] = [];
     let imp = -1;
-    for (const l of longhands) {
-      const j = this.indexOf(l);
+    for (let k = 0; k < longhands.length; k++) {
+      const j = this.indexOf(longhands[k]);
       if (j === -1) return "";
       const li = this.isImportant(j) ? 1 : 0;
       if (imp === -1) imp = li;
@@ -640,8 +619,8 @@ export class DeclBlock {
     if (i !== -1) return this.isImportant(i) ? "important" : "";
     const longhands = longhandsOf(property);
     if (longhands === undefined) return property === "all" ? this.allValue(true) : "";
-    for (const l of longhands) {
-      const j = this.indexOf(l);
+    for (let k = 0; k < longhands.length; k++) {
+      const j = this.indexOf(longhands[k]);
       if (j === -1 || !this.isImportant(j)) return "";
     }
     return "important";
@@ -670,30 +649,22 @@ export class DeclBlock {
       return this.serialized;
     }
     this.spliceIdx = -1;
-    if (from < 0 || !this.serializeAppended(from)) {
-      this.serialized = this.serializeAll(0);
-      this.serializedCount = n;
+    if (from < 0 || canCoverAll(n) || (this.families !== 0 && !this.extendFamilies(from))) {
+      this.serializedPlain = true;
       this.serializedFamilies = -1;
-      this.serializedPlain = !lastSerializationGrouped;
+      this.serialized = this.serializeAll(0);
+    } else {
+      const appended = this.serializeAll(from);
+      this.serialized = this.serialized === "" ? appended : this.serialized + " " + appended;
     }
+    this.serializedCount = n;
     return this.serialized;
   }
 
-  /**
-   * serialize() after appends only: extends `serialized` with the declarations from `from` on,
-   * unless one of them shares a shorthand family with an earlier declaration (returns false).
-   */
-  serializeAppended(from: number): boolean {
+  /** Extend the cached family mask unless an appended declaration overlaps an earlier family. */
+  private extendFamilies(from: number): boolean {
     const names = this.names;
     const n = names.length;
-    // A block that may hold everything `all` covers could now serialize as `all`.
-    if (n >= allLonghands().length) return false;
-    if (this.families === 0) {
-      const appended = this.serializeAll(from);
-      this.serialized = this.serialized === "" ? appended : this.serialized + " " + appended;
-      this.serializedCount = n;
-      return true;
-    }
     let families = 0;
     for (let i = from; i < n; i++) families |= shorthandFamily(names[i]);
     let before = this.serializedFamilies;
@@ -702,11 +673,7 @@ export class DeclBlock {
       for (let i = 0; i < from; i++) before |= shorthandFamily(names[i]);
     }
     if ((families & before) !== 0) return false;
-    const appended = this.serializeAll(from);
-    if (lastSerializationGrouped) this.serializedPlain = false;
-    this.serialized = this.serialized === "" ? appended : this.serialized + " " + appended;
-    this.serializedCount = n;
-    this.serializedFamilies = before === -1 ? -1 : before | families;
+    this.serializedFamilies = before | families;
     return true;
   }
 
@@ -719,29 +686,31 @@ export class DeclBlock {
     const names = this.names;
     const values = this.values;
     const n = names.length;
-    lastSerializationGrouped = false;
     if (n === from) return "";
     // A single declaration cannot combine into any of the expanded shorthands.
-    if (n === from + 1) return serializeDeclaration(names[from], values[from], this.isImportant(from));
-    if (this.families === 0) {
-      let out = serializeDeclaration(names[from], values[from], this.isImportant(from));
-      for (let i = from + 1; i < n; i++) {
-        out += " " + serializeDeclaration(names[i], values[i], this.isImportant(i));
-      }
-      return out;
+    if (this.families !== 0 && n > from + 1) return this.serializeShorthands(from);
+    let out = serializeDeclaration(names[from], values[from], this.isImportant(from));
+    for (let i = from + 1; i < n; i++) {
+      out += " " + serializeDeclaration(names[i], values[i], this.isImportant(i));
     }
+    return out;
+  }
+
+  private serializeShorthands(from: number): string {
+    const names = this.names;
+    const values = this.values;
+    const n = names.length;
     let out = "";
     const count = n - from;
     const useMask = count <= 32;
     let doneMask = 0;
     let doneSet: Set<number> | null = null;
-    let grouped = false;
     // `all` comes first in preferred order (it has the most longhands): when every longhand it
     // covers holds one CSS-wide keyword with one priority, they serialize as `all` where the
     // first of them is.
     let allAt = -1;
     let allText = "";
-    if (count >= allLonghands().length) {
+    if (canCoverAll(count)) {
       const keyword = this.allValue(false);
       if (isCSSWideKeyword(keyword)) {
         doneSet = new Set();
@@ -752,7 +721,7 @@ export class DeclBlock {
           doneSet.add(i);
         }
         allText = serializeDeclaration("all", keyword, this.isImportant(allAt));
-        grouped = true;
+        this.serializedPlain = false;
       }
     }
     for (let i = from; i < n; i++) {
@@ -795,7 +764,7 @@ export class DeclBlock {
           const v = serializeShorthand(sh, scratchVals, false);
           scratchVals.length = 0;
           if (v === "") continue;
-          grouped = true;
+          this.serializedPlain = false;
           if (useMask) {
             for (let k = 0; k < len; k++) doneMask |= 1 << (scratchIdxs[k] - from);
           } else {
@@ -809,7 +778,6 @@ export class DeclBlock {
       if (emitted) continue;
       out += (out === "" ? "" : " ") + serializeDeclaration(name, values[i], important);
     }
-    lastSerializationGrouped = grouped;
     return out;
   }
 }
@@ -824,9 +792,13 @@ export class DeclBlock {
  */
 const SPLICE_FLUSH_MIN = 32;
 
-/** Whether the last serializeAll() grouped declarations into a shorthand (read right after it). */
-let lastSerializationGrouped = false;
-/** Scratch buffers for serializeAll (never retained past serializeShorthand). */
+// The hundreds of longhands covered by `all` cannot fit in a mask-sized block.
+// Avoid building the full list and set on the first inline style write.
+function canCoverAll(count: number): boolean {
+  return count > 32 && count >= allLonghands().length;
+}
+
+/** Scratch buffers for serializeShorthands (never retained past serializeShorthand). */
 const scratchVals: string[] = [];
 const scratchIdxs: number[] = [];
 

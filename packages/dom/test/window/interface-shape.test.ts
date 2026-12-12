@@ -19,6 +19,31 @@ import { createWindow } from "@ctrl/dom";
 
 const tag = (x: unknown): string => Object.prototype.toString.call(x).slice(8, -1);
 
+test("the minified DOM preserves public function and constructor names", () => {
+  // Check names before filtering by C.name below, or a renamed constructor silently drops out.
+  const aliases: Record<string, string> = {
+    HTMLDocument: "Document",
+    SVGRect: "DOMRect",
+    WebKitCSSMatrix: "DOMMatrix",
+  };
+  for (const [key, value] of Object.entries(dom)) {
+    if (typeof value === "function") expect(value.name, key).toBe(aliases[key] ?? key);
+  }
+  for (const [key, value] of Object.entries(dom.CSS)) expect(value.name).toBe(key);
+  // Operations installed through property descriptors don't automatically get the property name.
+  for (const [C, key] of [
+    [dom.HTMLElement, "focus"],
+    [dom.HTMLElement, "blur"],
+    [dom.Element, "getBoundingClientRect"],
+    [dom.Element, "getClientRects"],
+    [dom.Element, "scrollIntoView"],
+    [dom.Document, "hasFocus"],
+    [dom.HTMLAnchorElement, "toString"],
+  ] as const) {
+    expect(Object.getOwnPropertyDescriptor(C.prototype, key)?.value.name).toBe(key);
+  }
+});
+
 describe("class strings — https://webidl.spec.whatwg.org/#dfn-class-string", () => {
   // Aliases (SVGRect, WebKitCSSMatrix) and legacy factories (Audio, Image) name another interface.
   const interfaces = Object.entries(dom).filter(
@@ -53,6 +78,21 @@ describe("class strings — https://webidl.spec.whatwg.org/#dfn-class-string", (
 });
 
 describe("constants on the prototype — https://webidl.spec.whatwg.org/#es-constants", () => {
+  test("CSSRule, FileReader and XMLHttpRequest mirror their static constants on the prototype", () => {
+    for (const C of [dom.CSSRule, dom.FileReader, dom.XMLHttpRequest]) {
+      const constants = Object.entries(C);
+      expect(constants.length).toBeGreaterThan(0);
+      for (const [key, value] of constants) {
+        expect(Object.getOwnPropertyDescriptor(C.prototype, key)).toEqual({
+          value,
+          writable: false,
+          enumerable: true,
+          configurable: false,
+        });
+      }
+    }
+  });
+
   test("media, track and MediaError constants are on instances, read-only and non-configurable", ({
     onTestFinished,
   }) => {

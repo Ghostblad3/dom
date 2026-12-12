@@ -76,6 +76,15 @@ describe("the name of an element with a hidden attribute — https://w3c.github.
     expect(counts(ours as unknown as Lib, ctrlDomContainer(html))).toEqual(counts(stock, jsdomContainer(html)));
   });
 
+  test("a matching leaf name still requires visibility and a matching description", () => {
+    const html = `<button hidden aria-describedby="a">Go</button>
+      <button aria-describedby="b">Go</button><button id="match" aria-describedby="a">Go</button>
+      <span id="a">Next page</span><span id="b">Previous page</span>`;
+    const options = { name: "Go", description: "Next page" };
+    const expected = stock.getByRole(jsdomContainer(html), "button", options);
+    expect(ours.getByRole(ctrlDomContainer(html), "button", options).id).toBe(expected.id);
+  });
+
   test("a name that matched nothing is not remembered: the same element then answers to the empty name", () => {
     const container = ctrlDomContainer(`<svg><text role="button" hidden>Go</text></svg>`);
     const found = [

@@ -73,8 +73,8 @@ export type UserEvent = {
 
 export type Instance = UserEventApi & {
   config: Config
-  dispatchEvent: OmitThisParameter<typeof dispatchEvent>
-  dispatchUIEvent: OmitThisParameter<typeof dispatchUIEvent>
+  dispatchEvent: typeof dispatchEvent
+  dispatchUIEvent: typeof dispatchUIEvent
   system: System
   levelRefs: LevelRefs
 }
@@ -116,23 +116,15 @@ export function setupMain(options: Options = {}) {
  * Setup in direct call per `userEvent.anyApi()`
  */
 export function setupDirect(
-  {
-    keyboardState,
-    pointerState,
-    ...options
-  }: DirectOptions & {keyboardState?: System; pointerState?: System} = {}, // backward-compatibility
+  {keyboardState, pointerState, ...options}: DirectOptions = {},
   node?: Node,
 ) {
   const config = createConfig(options, defaultOptionsDirect, node)
   prepareDocument(config.document)
   patchFocus(getWindow(config.document).HTMLElement)
 
-  const system = pointerState ?? keyboardState ?? new System()
-
-  return {
-    api: createInstance(config, system).api,
-    system,
-  }
+  // A direct call runs one action. Only setup() needs the full bound API.
+  return createSession(config, pointerState ?? keyboardState)
 }
 
 /**
@@ -142,35 +134,45 @@ export function setupSub(this: Instance, options: Options) {
   return createInstance({...this.config, ...options}, this.system).api
 }
 
-function wrapAndBindImpl<
-  Args extends unknown[],
-  Impl extends (this: Instance, ...args: Args) => Promise<unknown>,
->(instance: Instance, impl: Impl, name: string = impl.name) {
-  // Upstream gives `method` impl's name with a `name` getter; a computed key names the function
-  // as it is created (one defineProperty per API per setup() was most of setup's cost).
-  const method = {
-    [impl.name]: function (...args: Args) {
-      setLevelRef(instance, ApiLevel.Call)
+type Action = keyof UserEventApi
 
-      const run = () =>
-        wrapAsync(() => {
-          markTimers(instance.config)
-          return waitAfterAction(instance, impl.apply(instance, args))
-        })
-      // Mixed setups (stock RTL + this package) resolve the config source once (see dtl.ts).
-      const pending = resolveConfigSource()
-      const go = () => (pending === undefined ? run() : pending.then(run))
-      // Ours: a span per action when something subscribes to @ctrl/dom's tracing channel.
-      if (!tracing()) return go()
-      return tracePromise(
-        `user-event.${name}`,
-        describeCall(`user.${name}`, args),
-        go,
-      )
+export function runAction<K extends Action>(
+  instance: Instance,
+  name: K,
+  args: Parameters<UserEventApi[K]>,
+  impl?: UserEventApi[K],
+): ReturnType<UserEventApi[K]>
+export function runAction(
+  instance: Instance,
+  name: Action,
+  args: unknown[],
+  impl = instance[name],
+) {
+  setLevelRef(instance, ApiLevel.Call)
+  const run = () =>
+    wrapAsync(() => {
+      markTimers(instance.config)
+      return waitAfterAction(instance, Reflect.apply(impl, instance, args))
+    })
+  // Mixed setups (stock RTL + this package) resolve the config source once.
+  const pending = resolveConfigSource()
+  const go = pending === undefined ? run : () => pending.then(run)
+  if (!tracing()) return go()
+  return tracePromise(
+    `user-event.${name}`,
+    describeCall(`user.${name}`, args),
+    go,
+  )
+}
+
+function wrapAndBindImpl(instance: Instance, name: Action) {
+  const impl = userEventApi[name]
+  // A computed key preserves the implementation name without defineProperty.
+  return {
+    [impl.name]: function (...args: Parameters<UserEventApi[Action]>) {
+      return runAction(instance, name, args, impl)
     },
   }[impl.name]!
-
-  return method
 }
 
 // The pending wait needs the instance and result. Keeping its callback outside the API
@@ -189,7 +191,7 @@ function waitAfterAction(instance: Instance, result: Promise<unknown>) {
  * spreading and Object.keys see them (prototype getters would not). They are most of the ~2.3 µs a
  * warm setup() costs.
  */
-const API_NAMES = Object.keys(userEventApi)
+const API_NAMES = Object.keys(userEventApi) as Action[]
 const API_TEMPLATE: Record<string, unknown> = {
   ...Object.fromEntries(API_NAMES.map(name => [name, undefined])),
   setup: undefined,
@@ -204,6 +206,9 @@ const $system = Symbol('system')
  * interact.
  */
 const instanceProto: object = Object.create(userEventApi, {
+  // Only called as instance methods. Share the call targets across sessions.
+  dispatchEvent: {value: dispatchEvent, writable: true},
+  dispatchUIEvent: {value: dispatchUIEvent, writable: true},
   system: {
     get(this: {[$system]: System | undefined}): System {
       return (this[$system] ??= new System())
@@ -215,33 +220,23 @@ const instanceProto: object = Object.create(userEventApi, {
   },
 })
 
-export function createInstance(
-  config: Config,
-  system?: System,
-): {
-  instance: Instance
-  api: UserEvent
-} {
+function createSession(config: Config, system?: System): Instance {
   const instance = Object.create(instanceProto) as Instance & {
     [$system]: System | undefined
   }
   instance.config = config
-  instance.dispatchEvent = dispatchEvent.bind(instance)
-  instance.dispatchUIEvent = dispatchUIEvent.bind(instance)
   instance[$system] = system
   instance.levelRefs = {call: 0, trigger: 0}
 
+  return instance
+}
+
+export function createInstance(config: Config, system?: System) {
+  const instance = createSession(config, system)
   const api = {...API_TEMPLATE}
   for (let i = 0; i < API_NAMES.length; i++) {
     const name = API_NAMES[i]
-    const impl = (
-      userEventApi as unknown as Record<
-        string,
-        (this: Instance, ...args: unknown[]) => Promise<unknown>
-      >
-    )[name]
-    // Ours: the API's name for its span (bundlers may rename the function: `type$1`).
-    api[name] = wrapAndBindImpl(instance, impl, name)
+    api[name] = wrapAndBindImpl(instance, name)
   }
   api.setup = setupSub.bind(instance)
 

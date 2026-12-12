@@ -140,10 +140,11 @@ export function internalsSetFormValue(impl: NodeImpl, value: unknown, state?: un
   s.state = state === undefined ? s.value : cloneSubmission(state);
 }
 
+// Qualify the host global so bundling keeps the DOM constructor's public name "FormData".
 function cloneSubmission(value: unknown): unknown {
   if (value === null || value === undefined) return null;
-  if (value instanceof FormData) {
-    const copy = new FormData();
+  if (value instanceof globalThis.FormData) {
+    const copy = new globalThis.FormData();
     for (const [k, v] of value) copy.append(k, v);
     return copy;
   }
@@ -235,7 +236,7 @@ export function internalsCheckValidity(impl: NodeImpl, member = "checkValidity")
 export function faceEntries(impl: NodeImpl, out: [string, string | File][]): void {
   const value = states.get(impl)?.value ?? null;
   if (value === null) return;
-  if (value instanceof FormData) {
+  if (value instanceof globalThis.FormData) {
     for (const [k, v] of value) out.push([k, v as string | File]);
     return;
   }

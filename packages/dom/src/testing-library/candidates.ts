@@ -10,8 +10,8 @@
 // https://www.w3.org/TR/html-aam-1.0/#html-element-role-mappings; accname,
 // https://w3c.github.io/accname/#mapping_additional_nd_name).
 
-import { ELEMENT_NODE, attr, isInclusiveAncestor, nextInTree, type NodeImpl } from "@ctrl/dom/internal";
-import { computeAccessibleNameImpl, isInaccessibleImpl, tlRole, tlRoleMatches } from "@ctrl/dom/aria/internal";
+import { attr, firstElementChild, isInclusiveAncestor, nextElementInTree, type NodeImpl } from "@ctrl/dom/internal";
+import { computeAccessibleNameImpl, isInaccessibleImpl, tlRole, tlRoleMatcher } from "@ctrl/dom/aria/internal";
 import {
   describeElement,
   hiddenReason,
@@ -22,6 +22,7 @@ import {
   type SnapshotNode,
 } from "./aria-snapshot.ts";
 import { getNodeTextImpl } from "./get-node-text.ts";
+import { normalizeText as normalize } from "../text-whitespace.ts";
 import { implOf } from "./helpers.ts";
 import { fuzzyMatches, matches, type Matcher, type NormalizerFn } from "./matches.ts";
 import { matchesSelector } from "./selectors.ts";
@@ -35,10 +36,6 @@ interface Candidate {
   line: string;
   /** lower is better */
   rank: number;
-}
-
-function normalize(s: string): string {
-  return s.replace(/\s+/g, " ").trim();
 }
 
 /** Loose similarity for string matchers: 0 = equal ignoring case/space, 1 = substring, 2 = shares a word, -1 = unrelated. */
@@ -104,11 +101,11 @@ export function roleCandidates(container: any, q: RoleCandidateQuery): string {
   const root = implOf(container);
   const out: Candidate[] = [];
   const name = q.name as Matcher | undefined;
-  for (let el = root.first; el !== null; el = nextInTree(el, root)) {
-    if (el.type !== ELEMENT_NODE) continue;
+  const matchesRole = tlRoleMatcher(q.role, q.queryFallbacks);
+  for (let el = firstElementChild(root); el !== null; el = nextElementInTree(el, root)) {
     const inaccessible = isInaccessibleImpl(el);
     const role = tlRole(el);
-    if (tlRoleMatches(el, q.role, q.queryFallbacks)) {
+    if (matchesRole(el)) {
       const elName = nameOf(el);
       const nameRank = name === undefined ? 0 : closeness(elName, el.node, name, identity);
       const stateOk = q.matchesState(el);
@@ -175,8 +172,7 @@ export function textCandidates(
   // Elements whose whole text content matches although no single text node does: text split
   // by child elements (`Hello <b>world</b>`). Keep the deepest such elements only.
   const split: NodeImpl[] = [];
-  for (let el = root.first; el !== null; el = nextInTree(el, root)) {
-    if (el.type !== ELEMENT_NODE) continue;
+  for (let el = firstElementChild(root); el !== null; el = nextElementInTree(el, root)) {
     if (ignore && typeof ignore === "string" && matchesSelector(el, ignore)) continue;
     const own = getNodeTextImpl(el);
     const rank = own.trim() === "" ? -1 : closeness(own, el.node, text, normalizer, exact);
@@ -202,9 +198,8 @@ export function textCandidates(
   }
   for (let i = 0; i < split.length; i++) {
     const el = split[i];
-    let hasDeeper = false;
-    for (let j = i + 1; j < split.length && !hasDeeper; j++) if (isInclusiveAncestor(el, split[j])) hasDeeper = true;
-    if (hasDeeper) continue;
+    // Descendants are contiguous in tree order. If any matched, the next match is one.
+    if (i + 1 < split.length && isInclusiveAncestor(el, split[i + 1])) continue;
     out.push({
       line: `- ${roleOrTag(el)}: ${quote(truncate(normalizer((el.node as any).textContent), MAX_TEXT))}  # text split across child elements of ${describeElement(el)}: use a function matcher or getByRole`,
       rank: 0,
@@ -230,8 +225,7 @@ export function labelCandidates(container: any, text: Matcher, normalizer: Norma
   if (typeof text === "function") return "";
   const root = implOf(container);
   const out: Candidate[] = [];
-  for (let el = root.first; el !== null; el = nextInTree(el, root)) {
-    if (el.type !== ELEMENT_NODE) continue;
+  for (let el = firstElementChild(root); el !== null; el = nextElementInTree(el, root)) {
     const role = tlRole(el);
     if (!LABELLABLE_ROLES.has(role)) continue;
     const name = nameOf(el);

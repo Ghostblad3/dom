@@ -483,6 +483,17 @@ describe("§6.7.2 serialize a CSS declaration block, incrementally — https://d
     );
   });
 
+  test("restoring the last longhand regroups all without absorbing custom properties or direction", () => {
+    const el = div();
+    const text = "--keep: 1; all: inherit !important; direction: rtl;";
+    el.style.cssText = text;
+    expect(el.style.cssText).toBe(text);
+    el.style.removeProperty("width");
+    expect(el.style.cssText).not.toMatch(/(?:^|; )all:/);
+    el.style.setProperty("width", "inherit", "important");
+    expect(el.getAttribute("style")).toBe(text);
+  });
+
   test("shorthand loop: an appended longhand that completes an expanded shorthand regroups the earlier longhands", () => {
     const el = div();
     el.style.color = "red";

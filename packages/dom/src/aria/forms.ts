@@ -21,7 +21,7 @@ import {
   labeledControl,
   labelsFor,
   listOfOptions,
-  nextInTree,
+  nextElementInTree,
   optionSelected,
   treeRoot,
   type NodeImpl,
@@ -91,24 +91,25 @@ const newLabelMaps = (): WeakMap<NodeImpl, { version: number; map: Map<NodeImpl,
 
 function buildLabelMap(root: NodeImpl): Map<NodeImpl, NodeImpl[]> {
   const map = new Map<NodeImpl, NodeImpl[]>();
-  const labels: NodeImpl[] = [];
-  let anyFor = false;
-  for (let n: NodeImpl | null = root; n !== null; n = nextInTree(n, root)) {
-    if (n.type !== ELEMENT_NODE || n.tag !== T.label) continue;
-    labels.push(n);
-    if (attr(n, "for") !== null) anyFor = true;
-  }
-  if (labels.length === 0) return map;
-  // A `for` target is the first element with that ID in the tree: the document's id index, or one
-  // map for the whole walk of a shadow or detached tree (instead of a walk per label).
-  let ids: Map<string, NodeImpl> | null = null;
-  if (anyFor && root.type !== DOCUMENT_NODE) {
-    ids = new Map();
-    for (let n: NodeImpl | null = root; n !== null; n = nextInTree(n, root))
-      if (n.type === ELEMENT_NODE && n.id !== "" && !ids.has(n.id)) ids.set(n.id, n);
-  }
-  for (const label of labels) {
-    const control = ids === null ? labeledControl(label) : forControl(label, ids);
+  // Walk elements only. In detached and shadow trees, build the ID map
+  // lazily on the first explicit label. The root can itself be a label or target.
+  let ids: Map<string, NodeImpl> | undefined;
+  for (
+    let label = root.type === ELEMENT_NODE ? root : nextElementInTree(root, root);
+    label !== null;
+    label = nextElementInTree(label, root)
+  ) {
+    if (label.tag !== T.label) continue;
+    const id = root.type === DOCUMENT_NODE ? null : attr(label, "for");
+    let control: NodeImpl | null;
+    if (id === null) {
+      control = labeledControl(label);
+    } else {
+      if (id === "") continue;
+      const target = (ids ??= buildIdMap(root)).get(id);
+      if (!target || !isLabelable(target)) continue;
+      control = target;
+    }
     if (control === null) continue;
     const list = map.get(control);
     if (list === undefined) map.set(control, [label]);
@@ -117,10 +118,15 @@ function buildLabelMap(root: NodeImpl): Map<NodeImpl, NodeImpl[]> {
   return map;
 }
 
-/** https://html.spec.whatwg.org/multipage/forms.html#labeled-control with `for` targets from `ids`. */
-function forControl(label: NodeImpl, ids: Map<string, NodeImpl>): NodeImpl | null {
-  const forValue = attr(label, "for");
-  if (forValue === null) return labeledControl(label);
-  const target = forValue === "" ? undefined : ids.get(forValue);
-  return target !== undefined && isLabelable(target) ? target : null;
+/** First element for each nonempty ID in tree order, including the root. */
+function buildIdMap(root: NodeImpl): Map<string, NodeImpl> {
+  const ids = new Map<string, NodeImpl>();
+  for (
+    let n = root.type === ELEMENT_NODE ? root : nextElementInTree(root, root);
+    n !== null;
+    n = nextElementInTree(n, root)
+  ) {
+    if (n.id !== "" && !ids.has(n.id)) ids.set(n.id, n);
+  }
+  return ids;
 }

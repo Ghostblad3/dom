@@ -34,6 +34,7 @@ import {
   attr,
   nodeCache,
   tagId,
+  valuesByTag,
   type NodeImpl,
 } from "@ctrl/dom/internal";
 import { inputType, selectSize } from "./forms.ts";
@@ -43,15 +44,13 @@ export function anyTag(impl: NodeImpl): number {
   return impl.tag !== 0 ? impl.tag : tagId(impl.name);
 }
 
-/** Present and not the empty string (aria-query constraint "set"). */
-function isSet(impl: NodeImpl, name: string): boolean {
-  const v = attr(impl, name);
-  return v !== null && v !== "";
+/** aria-query "set" requires a non-empty value, while jest-dom tests only presence. */
+function isSet(value: string | null, jd: boolean): boolean {
+  return value !== null && (jd || value !== "");
 }
 
-/** `[name="value"]` for HTML attributes whose values match ASCII case-insensitively in selectors (`type`, `scope`). */
-function eqCI(v: string | null, lower: string): boolean {
-  return v !== null && v.length === lower.length && (v === lower || v.toLowerCase() === lower);
+function hasAriaLabel(impl: NodeImpl, jd: boolean): boolean {
+  return isSet(ariaAttr(impl, "aria-label"), jd) || isSet(ariaAttr(impl, "aria-labelledby"), jd);
 }
 
 // -----------------------------------------------------------------------------------------
@@ -61,12 +60,8 @@ function eqCI(v: string | null, lower: string): boolean {
 // only list of them: read in O(1) without allocating a per-node NodeCache. Conditional tags
 // (`input`, `select`, `th`, `form`, `img`, `a`, `area`, `section`) stay `undefined` and are the
 // cases of implicitRoleImpl's switch.
-const STATIC_IMPLICIT_ROLE: (string | undefined)[] = new Array<string | undefined>(Object.keys(T).length + 1).fill("");
-for (const name of ["input", "select", "th", "form", "img", "a", "area", "section"]) {
-  STATIC_IMPLICIT_ROLE[tagId(name)] = undefined;
-}
 // oxfmt-ignore
-setRoles(STATIC_IMPLICIT_ROLE, {
+const STATIC_IMPLICIT_ROLE = valuesByTag<string | undefined>("", {
   complementary: "aside", article: "article", banner: "header", blockquote: "blockquote", button: "button",
   caption: "caption", cell: "td", code: "code", contentinfo: "footer", definition: "dd", deletion: "del",
   dialog: "dialog", document: "html", emphasis: "em", figure: "figure",
@@ -78,9 +73,8 @@ setRoles(STATIC_IMPLICIT_ROLE, {
   textbox: "textarea", time: "time",
 });
 
-/** Sets `table[tag id] = role` for each role's " "-separated tag names. */
-function setRoles(table: (string | undefined)[], tagsByRole: Record<string, string>): void {
-  for (const role in tagsByRole) for (const name of tagsByRole[role].split(" ")) table[tagId(name)] = role;
+for (const name of ["input", "select", "th", "form", "img", "a", "area", "section"]) {
+  STATIC_IMPLICIT_ROLE[tagId(name)] = undefined;
 }
 
 /**
@@ -90,12 +84,13 @@ function setRoles(table: (string | undefined)[], tagsByRole: Record<string, stri
  */
 export function implicitRole(impl: NodeImpl): string {
   if (impl.type !== ELEMENT_NODE) return "";
-  const fixed = STATIC_IMPLICIT_ROLE[anyTag(impl)];
+  const tag = anyTag(impl);
+  const fixed = STATIC_IMPLICIT_ROLE[tag];
   if (fixed !== undefined) return fixed;
   const version = impl.doc[$version];
   const cache = nodeCache(impl);
   if (cache.roleVersion !== version) {
-    cache.role = implicitRoleImpl(impl, false);
+    cache.role = implicitRoleImpl(impl, tag, false);
     cache.roleVersion = version;
   }
   return cache.role;
@@ -107,12 +102,10 @@ export function roleAttribute(impl: NodeImpl): string | null {
 
 /** jest-dom@7's `getImplicitAriaRoles` variant (see module comment). */
 export function implicitRoleJestDom(impl: NodeImpl): string {
-  return implicitRoleImpl(impl, true);
+  return impl.type === ELEMENT_NODE ? implicitRoleImpl(impl, anyTag(impl), true) : "";
 }
 
-function implicitRoleImpl(impl: NodeImpl, jd: boolean): string {
-  if (impl.type !== ELEMENT_NODE) return "";
-  const tag = anyTag(impl);
+function implicitRoleImpl(impl: NodeImpl, tag: number, jd: boolean): string {
   switch (tag) {
     case T.input:
       return inputRole(impl, jd);
@@ -120,35 +113,18 @@ function implicitRoleImpl(impl: NodeImpl, jd: boolean): string {
       // select:not([multiple]):not([size]) → combobox; select[size] / select[multiple] → listbox
       return attr(impl, "multiple") === null && attr(impl, "size") === null ? "combobox" : "listbox";
     case T.th: {
-      const scope = attr(impl, "scope");
-      if (eqCI(scope, "col") || eqCI(scope, "colgroup")) return "columnheader";
-      if (eqCI(scope, "row") || eqCI(scope, "rowgroup")) return "rowheader";
-      return "columnheader";
+      const scope = attr(impl, "scope")?.toLowerCase();
+      return scope === "row" || scope === "rowgroup" ? "rowheader" : "columnheader";
     }
     case T.form:
-      if (jd) {
-        return ariaAttr(impl, "aria-label") !== null ||
-          ariaAttr(impl, "aria-labelledby") !== null ||
-          attr(impl, "name") !== null
-          ? "form"
-          : "";
-      }
-      return isSet(impl, "aria-label") || isSet(impl, "aria-labelledby") || isSet(impl, "name") ? "form" : "";
-    case T.img: {
-      if (jd) return "img"; // img[alt] (from both "set" and `alt=""`) or img:not([alt])
-      const alt = attr(impl, "alt");
-      return alt === "" ? "presentation" : "img";
-    }
+      return hasAriaLabel(impl, jd) || isSet(attr(impl, "name"), jd) ? "form" : "";
+    case T.img:
+      return !jd && attr(impl, "alt") === "" ? "presentation" : "img";
     case T.a:
     case T.area:
-      if (jd) return attr(impl, "href") !== null ? "link" : "generic";
-      return isSet(impl, "href") ? "link" : "generic";
+      return isSet(attr(impl, "href"), jd) ? "link" : "generic";
     case T.section:
-      if (jd)
-        return ariaAttr(impl, "aria-label") !== null || ariaAttr(impl, "aria-labelledby") !== null
-          ? "region"
-          : "generic";
-      return isSet(impl, "aria-label") || isSet(impl, "aria-labelledby") ? "region" : "generic";
+      return hasAriaLabel(impl, jd) ? "region" : "generic";
     default:
       // Tags whose role never depends on attributes.
       return STATIC_IMPLICIT_ROLE[tag]!;
@@ -157,43 +133,33 @@ function implicitRoleImpl(impl: NodeImpl, jd: boolean): string {
 
 function inputRole(impl: NodeImpl, jd: boolean): string {
   const list = attr(impl, "list");
-  const typeAttr = attr(impl, "type");
-  // `node.type === "text"` (only HTML input elements have a `type` IDL attribute)
-  const typeIsText = impl.ns === HTML_NS && inputType(impl) === "text";
-  const listSet = jd ? list !== null : list !== null && list !== "";
-  // input[list][type=email|search|tel|text|url] → combobox
-  if (
-    listSet &&
-    (typeIsText ||
-      eqCI(typeAttr, "email") ||
-      eqCI(typeAttr, "search") ||
-      eqCI(typeAttr, "tel") ||
-      eqCI(typeAttr, "url"))
-  ) {
-    return "combobox";
+  const type = attr(impl, "type")?.toLowerCase();
+  // Only HTML inputs have the type IDL property. Missing and invalid keywords default to text.
+  const text = impl.ns === HTML_NS && inputType(impl) === "text";
+  if (list === null && type === undefined) return "textbox";
+  if (text || type === "email" || type === "search" || type === "tel" || type === "url") {
+    if (list === null) return type === "search" ? "searchbox" : "textbox";
+    if (isSet(list, jd)) return "combobox";
   }
-  if (list === null) {
-    if (eqCI(typeAttr, "search")) return "searchbox";
-    if (typeAttr === null) return "textbox"; // input:not([type]):not([list])
-    if (typeIsText || eqCI(typeAttr, "email") || eqCI(typeAttr, "tel") || eqCI(typeAttr, "url")) return "textbox";
-  }
-  if (typeAttr === null) return "";
-  switch (typeAttr.toLowerCase()) {
+  return nonTextInputRole(type) ?? "";
+}
+
+function nonTextInputRole(type: string | undefined): string | null {
+  switch (type) {
     case "button":
     case "image":
     case "reset":
     case "submit":
       return "button";
     case "checkbox":
-      return "checkbox";
     case "radio":
-      return "radio";
+      return type;
     case "range":
       return "slider";
     case "number":
       return "spinbutton";
     default:
-      return "";
+      return null;
   }
 }
 
@@ -225,9 +191,8 @@ export function tlRole(impl: NodeImpl): string {
 export type Flavor = 5 | 6;
 
 /** dom-accessibility-api's localNameToRoleMappings, by tag id. */
-const DAA_ROLE_BY_TAG: string[] = [];
 // oxfmt-ignore
-setRoles(DAA_ROLE_BY_TAG, {
+const DAA_ROLE_BY_TAG = valuesByTag(undefined, {
   article: "article", complementary: "aside", button: "button summary", listbox: "datalist", definition: "dd",
   group: "details fieldset optgroup", dialog: "dialog", term: "dt", figure: "figure", form: "form",
   contentinfo: "footer", heading: "h1 h2 h3 h4 h5 h6", banner: "header", separator: "hr", document: "html",
@@ -304,16 +269,6 @@ export function daaImplicitRole(impl: NodeImpl, flavor: Flavor): string | null {
       if (impl.ns !== HTML_NS) return null; // `element.type` is undefined
       const type = inputType(impl);
       switch (type) {
-        case "button":
-        case "image":
-        case "reset":
-        case "submit":
-          return "button";
-        case "checkbox":
-        case "radio":
-          return type;
-        case "range":
-          return "slider";
         case "email":
         case "tel":
         case "text":
@@ -321,10 +276,8 @@ export function daaImplicitRole(impl: NodeImpl, flavor: Flavor): string | null {
           return attr(impl, "list") !== null ? "combobox" : "textbox";
         case "search":
           return attr(impl, "list") !== null ? "combobox" : "searchbox";
-        case "number":
-          return "spinbutton";
         default:
-          return null;
+          return nonTextInputRole(type);
       }
     }
     case T.select:

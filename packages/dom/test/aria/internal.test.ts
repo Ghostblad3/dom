@@ -18,7 +18,14 @@ import {
   superClassRoles,
   getRoles,
 } from "@ctrl/dom/aria";
-import { directAriaLabelMayMatch, labelMapForTree, labelsOf, tlRoleMatches, tlRole } from "@ctrl/dom/aria/internal";
+import {
+  directAriaLabelMayMatch,
+  labelMapForTree,
+  labelsOf,
+  tlRoleMatcher,
+  tlRoleMatches,
+  tlRole,
+} from "@ctrl/dom/aria/internal";
 import { createWindow, type Element } from "@ctrl/dom";
 import { makeDocument } from "./helpers.ts";
 import { $impl, computedVisibility, pointerEvents } from "@ctrl/dom/internal";
@@ -269,6 +276,19 @@ describe("hidden cache — https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion", 
 });
 
 describe("Testing Library role filter — https://w3c.github.io/aria/#document-handling_author-errors_roles", () => {
+  test("role tokens exclude exactly ASCII whitespace — https://infra.spec.whatwg.org/#ascii-whitespace", () => {
+    const el = document.createElement("div");
+    for (const space of [" ", "\t", "\n", "\f", "\r", "\v", "\u00a0"]) {
+      const role = `a${space}b`;
+      el.setAttribute("role", role);
+      const valid = space === "\v" || space === "\u00a0";
+      for (const fallback of [true, false]) {
+        expect(tlRoleMatcher(role, fallback)(impl(el))).toBe(valid);
+        expect(tlRoleMatches(impl(el), role, fallback)).toBe(valid);
+      }
+    }
+  });
+
   test("first token only without queryFallbacks; any token with it", () => {
     renderIntoDocument('<div id="d" role="switch button">x</div>');
     const n = impl($("#d"));

@@ -4,88 +4,59 @@
 import {DOM_KEY_LOCATION} from '../system/keyLocation.ts'
 import type {keyboardKey} from '../system/keyboard.ts'
 
-/**
- * Mapping for a default US-104-QWERTY keyboard
- */
-export const defaultKeyMap: keyboardKey[] = [
-  // alphanumeric block - writing system
-  ...'0123456789'.split('').map(c => ({code: `Digit${c}`, key: c})),
-  ...')!@#$%^&*('
-    .split('')
-    .map((c, i) => ({code: `Digit${i}`, key: c, shiftKey: true})),
-  ...'abcdefghijklmnopqrstuvwxyz'
-    .split('')
-    .map(c => ({code: `Key${c.toUpperCase()}`, key: c})),
-  ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
-    .split('')
-    .map(c => ({code: `Key${c}`, key: c, shiftKey: true})),
+// US-104-QWERTY. Keep unshifted keys before shifted keys and left before
+// right: lookups by code and case-insensitive name use the first definition.
+type DefaultKey = keyboardKey & {key: string; code: string; shiftKey?: boolean}
+export const defaultKeyMap: DefaultKey[] = []
 
+for (const key of '0123456789') {
+  defaultKeyMap.push({code: `Digit${key}`, key})
+}
+const shifted = ')!@#$%^&*('
+for (let i = 0; i < shifted.length; i++) {
+  defaultKeyMap.push({code: `Digit${i}`, key: shifted[i], shiftKey: true})
+}
+for (const key of 'abcdefghijklmnopqrstuvwxyz') {
+  defaultKeyMap.push({code: `Key${key.toUpperCase()}`, key})
+}
+for (const key of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+  defaultKeyMap.push({code: `Key${key}`, key, shiftKey: true})
+}
+
+defaultKeyMap.push(
   {code: 'BracketLeft', key: '['},
   {code: 'BracketLeft', key: '{', shiftKey: true},
   {code: 'BracketRight', key: ']'},
   {code: 'BracketRight', key: '}', shiftKey: true},
-
-  // alphanumeric block - functional
   {code: 'Space', key: ' '},
+)
 
-  {code: 'AltLeft', key: 'Alt', location: DOM_KEY_LOCATION.LEFT},
-  {code: 'AltRight', key: 'Alt', location: DOM_KEY_LOCATION.RIGHT},
-  {
-    code: 'ShiftLeft',
-    key: 'Shift',
-    location: DOM_KEY_LOCATION.LEFT,
-  },
-  {
-    code: 'ShiftRight',
-    key: 'Shift',
-    location: DOM_KEY_LOCATION.RIGHT,
-  },
-  {
-    code: 'ControlLeft',
-    key: 'Control',
-    location: DOM_KEY_LOCATION.LEFT,
-  },
-  {
-    code: 'ControlRight',
-    key: 'Control',
-    location: DOM_KEY_LOCATION.RIGHT,
-  },
-  {code: 'MetaLeft', key: 'Meta', location: DOM_KEY_LOCATION.LEFT},
-  {
-    code: 'MetaRight',
-    key: 'Meta',
-    location: DOM_KEY_LOCATION.RIGHT,
-  },
+for (const key of ['Alt', 'Shift', 'Control', 'Meta', 'OS']) {
+  defaultKeyMap.push(
+    {code: `${key}Left`, key, location: DOM_KEY_LOCATION.LEFT},
+    {code: `${key}Right`, key, location: DOM_KEY_LOCATION.RIGHT},
+  )
+}
 
-  {code: 'OSLeft', key: 'OS', location: DOM_KEY_LOCATION.LEFT},
-  {code: 'OSRight', key: 'OS', location: DOM_KEY_LOCATION.RIGHT},
-  {code: 'ContextMenu', key: 'ContextMenu'},
-
-  {code: 'Tab', key: 'Tab'},
-  {code: 'CapsLock', key: 'CapsLock'},
-  {code: 'Backspace', key: 'Backspace'},
-  {code: 'Enter', key: 'Enter'},
-
-  // function
-  {code: 'Escape', key: 'Escape'},
-
-  // arrows
-  {code: 'ArrowUp', key: 'ArrowUp'},
-  {code: 'ArrowDown', key: 'ArrowDown'},
-  {code: 'ArrowLeft', key: 'ArrowLeft'},
-  {code: 'ArrowRight', key: 'ArrowRight'},
-
-  // control pad
-  {code: 'Home', key: 'Home'},
-  {code: 'End', key: 'End'},
-  {code: 'Delete', key: 'Delete'},
-  {code: 'PageUp', key: 'PageUp'},
-  {code: 'PageDown', key: 'PageDown'},
-
-  // Special keys that are not part of a default US-layout but included for specific behavior
-  {code: 'Fn', key: 'Fn'},
-  {code: 'Symbol', key: 'Symbol'},
-  {code: 'AltRight', key: 'AltGraph'},
-
-  // TODO: add mappings
-]
+for (const key of [
+  'ContextMenu',
+  'Tab',
+  'CapsLock',
+  'Backspace',
+  'Enter',
+  'Escape',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'Delete',
+  'PageUp',
+  'PageDown',
+  'Fn',
+  'Symbol',
+]) {
+  defaultKeyMap.push({code: key, key})
+}
+defaultKeyMap.push({code: 'AltRight', key: 'AltGraph'})

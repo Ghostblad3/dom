@@ -68,45 +68,16 @@ function assertSupported(role: string, prop: string): void {
   }
 }
 
-function queryAllByRole(
-  container: any,
-  role: any,
-  {
-    hidden = getConfig().defaultHidden,
-    name,
-    description,
-    queryFallbacks = false,
-    selected,
-    busy,
-    checked,
-    pressed,
-    current,
-    level,
-    expanded,
-    value: { now: valueNow, min: valueMin, max: valueMax, text: valueText } = NO_OPTIONS,
-  }: ByRoleOptions = NO_OPTIONS,
-): any[] {
-  checkContainerType(container);
-
-  if (selected !== undefined) assertSupported(role, "aria-selected");
-  if (busy !== undefined) assertSupported(role, "aria-busy");
-  if (checked !== undefined) assertSupported(role, "aria-checked");
-  if (pressed !== undefined) assertSupported(role, "aria-pressed");
-  // All currently released ARIA versions support `aria-current` on all roles.
-  // Leaving this for symmetry and forward compatibility
-  if (current !== undefined) assertSupported(role, "aria-current");
-  if (level !== undefined) {
-    // guard against using `level` option with any role other than `heading`
-    if (role !== "heading") {
-      throw new Error(`Role "${role}" cannot have "level" property.`);
-    }
-  }
-  if (valueNow !== undefined) assertSupported(role, "aria-valuenow");
-  if (valueMax !== undefined) assertSupported(role, "aria-valuemax");
-  if (valueMin !== undefined) assertSupported(role, "aria-valuemin");
-  if (valueText !== undefined) assertSupported(role, "aria-valuetext");
-  if (expanded !== undefined) assertSupported(role, "aria-expanded");
-
+function readState({
+  selected,
+  busy,
+  checked,
+  pressed,
+  current,
+  level,
+  expanded,
+  value: { now: valueNow, min: valueMin, max: valueMax, text: valueText } = NO_OPTIONS,
+}: ByRoleOptions): StateFilter | null {
   const hasState =
     selected !== undefined ||
     busy !== undefined ||
@@ -119,7 +90,7 @@ function queryAllByRole(
     valueMin !== undefined ||
     valueMax !== undefined ||
     valueText !== undefined;
-  const state: StateFilter | null = hasState
+  return hasState
     ? {
         selected,
         busy,
@@ -134,6 +105,35 @@ function queryAllByRole(
         valueText,
       }
     : null;
+}
+
+function validateState(
+  role: string,
+  { selected, busy, checked, pressed, current, level, valueNow, valueMax, valueMin, valueText, expanded }: StateFilter,
+): void {
+  if (selected !== undefined) assertSupported(role, "aria-selected");
+  if (busy !== undefined) assertSupported(role, "aria-busy");
+  if (checked !== undefined) assertSupported(role, "aria-checked");
+  if (pressed !== undefined) assertSupported(role, "aria-pressed");
+  if (current !== undefined) assertSupported(role, "aria-current");
+  if (level !== undefined) {
+    // guard against using `level` option with any role other than `heading`
+    if (role !== "heading") {
+      throw new Error(`Role "${role}" cannot have "level" property.`);
+    }
+  }
+  if (valueNow !== undefined) assertSupported(role, "aria-valuenow");
+  if (valueMax !== undefined) assertSupported(role, "aria-valuemax");
+  if (valueMin !== undefined) assertSupported(role, "aria-valuemin");
+  if (valueText !== undefined) assertSupported(role, "aria-valuetext");
+  if (expanded !== undefined) assertSupported(role, "aria-expanded");
+}
+
+function queryAllByRole(container: any, role: any, options: ByRoleOptions = NO_OPTIONS): any[] {
+  const { hidden = getConfig().defaultHidden, name, description, queryFallbacks = false } = options;
+  const state = readState(options);
+  checkContainerType(container);
+  if (state !== null) validateState(role, state);
   const pseudo = getConfig().computedStyleSupportsPseudoElements;
   const root = implOf(container);
   const out: any[] = [];
@@ -149,7 +149,7 @@ function queryAllByRole(
   const fastHidden = checkVisible && gcs === null;
   // Skipping a hidden container's subtree leaves its elements out of the state filter, which
   // upstream runs before the hidden one: fine unless the filter is user code or a stateful RegExp.
-  const pruneHidden = fastHidden && (valueText === undefined || isPureTextMatcher(valueText));
+  const pruneHidden = fastHidden && (state?.valueText === undefined || isPureTextMatcher(state.valueText));
   const canPrecheckName =
     fastHidden && !pseudo && nameMatch !== null && isPureTextMatcher(name) && !nameMatch("", null);
   for (let el = firstElementChild(root); el !== null;) {
@@ -167,30 +167,19 @@ function queryAllByRole(
       if (el !== null && el.type !== ELEMENT_NODE) el = nextElementInTree(el, root);
       continue;
     }
-    if (matchesRole(el)) {
-      if (state === null || matchesState(el, state)) {
-        if (canPrecheckName) {
-          const nameMatches = aria.precheckName(el, name, nameMatch!);
-          if (nameMatches !== null) {
-            if (
-              nameMatches &&
-              !isInaccessibleImpl(el) &&
-              (descMatch === null || descMatch(aria.computeAccessibleDescription(el, pseudo, gcs), el.node))
-            ) {
-              out.push(el.node);
-            }
-            el = nextElementInTree(el, root);
-            continue;
-          }
-        }
-        if (!checkVisible || !(gcs === null ? isInaccessibleImpl(el) : aria.isInaccessibleWithStyle(el, gcs, memo))) {
-          if (
-            (nameMatch === null || nameMatch(aria.computeAccessibleName(el, pseudo, gcs, fastHidden), el.node)) &&
-            (descMatch === null || descMatch(aria.computeAccessibleDescription(el, pseudo, gcs), el.node))
-          ) {
-            out.push(el.node);
-          }
-        }
+    if (matchesRole(el) && (state === null || matchesState(el, state))) {
+      // A definite mismatch skips visibility. A definite match still needs the visibility
+      // and description checks, but only an unresolved name needs the full computation.
+      const prechecked = canPrecheckName ? aria.precheckName(el, name, nameMatch!) : null;
+      if (
+        prechecked !== false &&
+        (!checkVisible || !(gcs === null ? isInaccessibleImpl(el) : aria.isInaccessibleWithStyle(el, gcs, memo))) &&
+        (prechecked === true ||
+          nameMatch === null ||
+          nameMatch(aria.computeAccessibleName(el, pseudo, gcs, fastHidden), el.node)) &&
+        (descMatch === null || descMatch(aria.computeAccessibleDescription(el, pseudo, gcs), el.node))
+      ) {
+        out.push(el.node);
       }
     }
     el = nextElementInTree(el, root);
@@ -235,24 +224,12 @@ function matchesState(element: NodeImpl, s: StateFilter): boolean {
   if (s.level !== undefined) {
     return s.level === computeHeadingLevelImpl(element);
   }
-  if (s.valueNow !== undefined || s.valueMax !== undefined || s.valueMin !== undefined || s.valueText !== undefined) {
-    let valueMatches = true;
-    if (s.valueNow !== undefined) {
-      valueMatches &&= s.valueNow === computeAriaValueNow(element);
-    }
-    if (s.valueMax !== undefined) {
-      valueMatches &&= s.valueMax === computeAriaValueMax(element);
-    }
-    if (s.valueMin !== undefined) {
-      valueMatches &&= s.valueMin === computeAriaValueMin(element);
-    }
-    if (s.valueText !== undefined) {
-      valueMatches &&= matches(computeAriaValueText(element) ?? null, element.node, s.valueText, identity);
-    }
-    return valueMatches;
-  }
-  // don't care if aria attributes are unspecified
-  return true;
+  return (
+    (s.valueNow === undefined || s.valueNow === computeAriaValueNow(element)) &&
+    (s.valueMax === undefined || s.valueMax === computeAriaValueMax(element)) &&
+    (s.valueMin === undefined || s.valueMin === computeAriaValueMin(element)) &&
+    (s.valueText === undefined || matches(computeAriaValueText(element) ?? null, element.node, s.valueText, identity))
+  );
 }
 
 const getOptionHint = (label: string, value: ByRoleOptions["name"]): string => {
@@ -306,26 +283,9 @@ ${roleMessage}`.trim();
 };
 
 function agentMissingError(container: any, role: any, options: ByRoleOptions, hidden: boolean): string {
-  const {
-    name,
-    description,
-    queryFallbacks = false,
-    value: { now: valueNow, min: valueMin, max: valueMax, text: valueText } = {},
-  } = options;
-  const { selected, busy, checked, pressed, current, level, expanded } = options;
-  const state: StateFilter = {
-    selected,
-    busy,
-    checked,
-    pressed,
-    current,
-    level,
-    expanded,
-    valueNow,
-    valueMin,
-    valueMax,
-    valueText,
-  };
+  const { name, description, queryFallbacks = false } = options;
+  const state = readState(options);
+  const { selected, busy, checked, pressed, current, level, expanded }: StateFilter = state ?? NO_OPTIONS;
   const stateHint = Object.entries({ selected, busy, checked, pressed, current, level, expanded, value: options.value })
     .filter(([, v]) => v !== undefined)
     .map(([k, v]) => `${k}: ${JSON.stringify(v)}`)
@@ -336,7 +296,7 @@ function agentMissingError(container: any, role: any, options: ByRoleOptions, hi
     name: name as Matcher | undefined,
     hidden,
     queryFallbacks,
-    matchesState: (el) => matchesState(el, state),
+    matchesState: (el) => state === null || matchesState(el, state),
     stateHint: `{ ${stateHint} }`,
   });
   return candidates === "" ? head : `${head}\n\n${candidates}`;

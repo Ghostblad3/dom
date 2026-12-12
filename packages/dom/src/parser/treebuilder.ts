@@ -17,6 +17,7 @@
 // configuration and insertion target redirection for sanitizing, template `for` patching,
 // speculative parsing, script execution and document.write.
 
+import { isAsciiWhitespace } from "../ascii.ts";
 import {
   S_PLAINTEXT,
   S_RAWTEXT,
@@ -32,7 +33,7 @@ import {
   Tokenizer,
 } from "./tokenizer.ts";
 import * as T from "./tags.ts";
-import { asciiLowercase, isAsciiWhitespace } from "../nodes/attributes.ts";
+import { asciiLowercase } from "../nodes/attributes.ts";
 
 // --- namespaces and attribute namespaces -----------------------------------------------------
 export const NS_HTML = 0;

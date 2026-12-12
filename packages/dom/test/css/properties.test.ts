@@ -10,6 +10,8 @@
  *   CSSOM §6.6.1 CSS property to IDL attribute — https://drafts.csswg.org/cssom/#css-property-to-idl-attribute
  */
 import { describe, expect, test, vi } from "vitest";
+import { PROPERTY_FLAGS, PROPERTY_INITIALS } from "../../src/css/data/properties.ts";
+import { SHORTHANDS } from "../../src/css/shorthands.ts";
 import {
   allPropertyNames,
   canonicalPropertyName,
@@ -17,22 +19,31 @@ import {
   isInherited,
   isSupportedProperty,
   propertyInfo,
-  propertyTable,
 } from "../../src/css/properties.ts";
 
 describe("the generated property table — src/css/data/properties.ts", () => {
   test("rows are sorted by name in code unit order, which propertyInfo's binary search relies on", () => {
-    const table = propertyTable();
-    for (let i = 4; i < table.length; i += 4) {
-      expect((table[i - 4] as string) < (table[i] as string), String(table[i])).toBe(true);
+    const names = allPropertyNames();
+    expect(names).toEqual(names.toSorted());
+  });
+
+  test("the generated columns have one record per supported name", () => {
+    const names = allPropertyNames();
+    expect(names).toHaveLength(821);
+    expect(new Set(names).size).toBe(names.length);
+    expect(PROPERTY_FLAGS).toHaveLength(names.length);
+    expect(PROPERTY_FLAGS).toMatch(/^[0-3]+$/);
+    const initials = PROPERTY_INITIALS.split("|");
+    expect(initials).toHaveLength(names.length);
+    for (const [i, name] of names.entries()) {
+      expect(propertyInfo(name), name).toEqual({
+        inherited: Number(PROPERTY_FLAGS[i]) % 2 === 1,
+        initial: initials[i],
+      });
     }
   });
 
-  test("every row is found, with its own name, and names outside the table are not", () => {
-    const table = propertyTable();
-    const names = allPropertyNames();
-    expect(names).toHaveLength(table.length / 4);
-    for (const name of names) expect(propertyInfo(name)?.name, name).toBe(name);
+  test("repeated lookups share records and unknown properties stay unsupported", () => {
     // Asked again: the same record.
     expect(propertyInfo("display")).toBe(propertyInfo("display"));
     for (const name of ["", "displa", "displayy", "-webkit-", "zzz", "Display", "--custom", "0"]) {
@@ -44,7 +55,7 @@ describe("the generated property table — src/css/data/properties.ts", () => {
 
 describe("§7.2 inheritance and §7.1 initial values — https://drafts.csswg.org/css-cascade-5/#inheriting", () => {
   test("inherited and initial come from the table, with getComputedStyle's serialization of the initial value", () => {
-    expect(propertyInfo("color")).toMatchObject({ inherited: true, initial: "rgb(0, 0, 0)", specLonghands: null });
+    expect(propertyInfo("color")).toMatchObject({ inherited: true, initial: "rgb(0, 0, 0)" });
     expect(propertyInfo("display")).toMatchObject({ inherited: false, initial: "inline" });
     expect(propertyInfo("visibility")).toMatchObject({ inherited: true, initial: "visible" });
     expect(isInherited("font-size")).toBe(true);
@@ -54,13 +65,8 @@ describe("§7.2 inheritance and §7.1 initial values — https://drafts.csswg.or
     expect(isInherited("not-a-property")).toBe(false);
   });
 
-  test("a shorthand lists its longhands", () => {
-    expect(propertyInfo("margin")!.specLonghands).toEqual([
-      "margin-top",
-      "margin-right",
-      "margin-bottom",
-      "margin-left",
-    ]);
+  test("the margin shorthand expands to four supported longhands", () => {
+    expect(SHORTHANDS.get("margin")).toEqual(["margin-top", "margin-right", "margin-bottom", "margin-left"]);
   });
 
   test.each([
@@ -71,21 +77,19 @@ describe("§7.2 inheritance and §7.1 initial values — https://drafts.csswg.or
     async (first, second) => {
       vi.resetModules();
       const { propertyInfo } = await import("../../src/css/properties.ts");
-      expect(propertyInfo(first)).toMatchObject({ name: first, inherited: true, initial: "auto" });
-      expect(propertyInfo(second)).toMatchObject({ name: second, inherited: true, initial: "auto" });
+      expect(propertyInfo(first)).toMatchObject({ inherited: true, initial: "auto" });
+      expect(propertyInfo(second)).toMatchObject({ inherited: true, initial: "auto" });
     },
   );
 
   test("-webkit-user-select has an initial value of auto — https://compat.spec.whatwg.org/#css-simple-aliases", () => {
     const alias = propertyInfo("-webkit-user-select")!;
-    expect(alias).toMatchObject({ name: "-webkit-user-select", initial: "auto" });
+    expect(alias).toMatchObject({ initial: "auto" });
   });
 
   const legacyLonghands = allPropertyNames().filter(
-    (name) =>
-      name.startsWith("-webkit-") &&
-      propertyInfo(name.slice(8)) !== undefined &&
-      propertyInfo(name)!.specLonghands === null,
+    (name, i) =>
+      name.startsWith("-webkit-") && propertyInfo(name.slice(8)) !== undefined && Number(PROPERTY_FLAGS[i]) < 2,
   );
   test.each(legacyLonghands)("%s has its own initial value or its standard counterpart's", (name) => {
     const initial = propertyInfo(name)!.initial;
@@ -128,9 +132,10 @@ describe("§7.2 inheritance and §7.1 initial values — https://drafts.csswg.or
 
 describe("computed style enumeration — https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle", () => {
   test("computedPropertyNames() is the unprefixed longhands, in table order", () => {
-    const expected = allPropertyNames().filter((name) => name[0] !== "-" && propertyInfo(name)!.specLonghands === null);
+    const expected = allPropertyNames().filter((name, i) => name[0] !== "-" && Number(PROPERTY_FLAGS[i]) < 2);
+    expect(expected).toHaveLength(592);
     expect(computedPropertyNames()).toEqual(expected);
-    expect(computedPropertyNames()).toContain("margin-top");
     expect(computedPropertyNames()).not.toContain("margin");
+    for (const name of SHORTHANDS.get("margin")!) expect(computedPropertyNames()).toContain(name);
   });
 });

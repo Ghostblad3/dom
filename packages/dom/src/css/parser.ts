@@ -12,6 +12,7 @@
 // block, declarations and nested rules may be interleaved; an item that fails to parse as a
 // declaration is re-parsed as a nested qualified rule.
 
+import { isAsciiWhitespace } from "../ascii.ts";
 import { asciiLowercase } from "../nodes/attributes.ts";
 import {
   CSSTokenizer,
@@ -138,7 +139,7 @@ export function flatBlockEnd(src: string, from: number): number {
           (src.charCodeAt(i - 3) | 0x20) === 0x75
         ) {
           let j = i + 1;
-          while (j < length && isCssWhitespace(src.charCodeAt(j))) j++;
+          while (j < length && isAsciiWhitespace(src.charCodeAt(j))) j++;
           const q = src.charCodeAt(j);
           if (q !== 0x22 && q !== 0x27) {
             for (; j < length; j++) {
@@ -189,10 +190,6 @@ export function flatBlockEnd(src: string, from: number): number {
     }
   }
   return -1;
-}
-
-function isCssWhitespace(c: number): boolean {
-  return c === 0x20 || c === 0x0a || c === 0x09 || c === 0x0d || c === 0x0c;
 }
 
 function closerFor(t: number): number {

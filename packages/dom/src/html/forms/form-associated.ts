@@ -14,26 +14,17 @@ import {
   ELEMENT_NODE,
   F_CONNECTED,
   F_CONNECT_HOOK,
-  F_HAS_SHADOW,
   F_PARSER_FORM,
   F_FACE,
   DOCUMENT_NODE,
 } from "../../nodes/constants.ts";
 import type { Document } from "../../nodes/Document.ts";
-import type { Element } from "../../nodes/Element.ts";
 import type { NodeImpl } from "../../nodes/NodeImpl.ts";
 import { T } from "../../nodes/tags.ts";
-import { addToElementIndex, attr, type ElementIndex } from "../../nodes/attributes.ts";
+import { attr, indexConnectedElements, type ElementIndex } from "../../nodes/attributes.ts";
 import { compareTreeOrder, nextElementInTree, treeRoot } from "../../nodes/traverse.ts";
 import { I_HIDDEN, I_IMAGE, inputType } from "./input-type.ts";
-import {
-  $disabledFieldsetSeen,
-  $forLabels,
-  $formControlsVersion,
-  $formAttrSeen,
-  $impl,
-  $shadowRoot,
-} from "../../keys.ts";
+import { $disabledFieldsetSeen, $forLabels, $formControlsVersion, $formAttrSeen, $impl } from "../../keys.ts";
 
 // --- categories ---------------------------------------------------------------------------
 
@@ -179,10 +170,6 @@ export function formOwnerScope(form: NodeImpl, listed: boolean): NodeImpl {
 /** The listed-control scan also covers every possible legacy named image. */
 export interface FormControlsSnapshot extends Array<NodeImpl> {
   hasImage?: true;
-  /** `Document[$controlNamesVersion]` at the last named lookup (collections.ts namedControl). */
-  namesVersion?: number;
-  /** The controls by ID and name, from the second lookup at that version on: null for several. */
-  names?: Map<string, NodeImpl | null> | null;
 }
 
 /** All listed elements (excluding image buttons) whose form owner is `form`, in tree order: form.elements. */
@@ -288,24 +275,12 @@ export function radioIndexRemove(index: Map<string, Set<NodeImpl>>, name: string
   else set.delete(el);
 }
 
-function indexForLabelsIn(root: NodeImpl, map: ElementIndex): void {
-  for (let n = nextElementInTree(root, root); n !== null; n = nextElementInTree(n, root)) {
-    // Connected labels only: one that is in the tree but still being connected (a lookup from a
-    // connected step earlier in the same subtree) adds itself when its own steps run.
-    if (n.tag === T.label && (n.flags & F_CONNECTED) !== 0) {
-      const f = attr(n, "for");
-      if (f !== null) addToElementIndex(map, f, n);
-    }
-    if ((n.flags & F_HAS_SHADOW) !== 0) indexForLabelsIn((n.node as Element)[$shadowRoot]![$impl], map);
-  }
-}
-
 function forLabelsIndex(doc: Document): ElementIndex {
   let map = doc[$forLabels];
   if (map === null) {
     map = new Map();
     doc[$forLabels] = map;
-    indexForLabelsIn(doc[$impl], map);
+    indexConnectedElements(doc[$impl], map, "for");
   }
   return map;
 }

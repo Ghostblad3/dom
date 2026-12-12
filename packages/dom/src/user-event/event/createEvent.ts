@@ -36,15 +36,10 @@ import type {
   UIEventInit,
   Window,
 } from '../dom-types.ts'
+import type {Instance} from '../setup/index.ts'
 import {getWindow} from '../utils/index.ts'
 import {
-  NativeClipboardEvent,
-  NativeEvent,
-  NativeFocusEvent,
-  NativeInputEvent,
-  NativeKeyboardEvent,
   NativeMouseEvent,
-  NativePointerEvent,
   createFastInputEvent,
   createFastKeyboardEvent,
   createFastMouseEvent,
@@ -90,33 +85,13 @@ const eventInitializer: {
   KeyboardEvent: [initUIEvent, initUIEventModifiers, initKeyboardEvent],
 }
 
-/** The keyboard's modifier state (KeyboardHost.modifiers). */
-interface ModifierFlags {
-  Alt: boolean
-  AltGraph: boolean
-  CapsLock: boolean
-  Control: boolean
-  Fn: boolean
-  FnLock: boolean
-  Meta: boolean
-  NumLock: boolean
-  ScrollLock: boolean
-  Shift: boolean
-  Symbol: boolean
-  SymbolLock: boolean
-}
-
-/** Supplies the UIEvent modifier members (the System). */
-interface ModifierSource {
-  assignUIEventModifiers(init: Record<string, unknown>): void
-  readonly keyboard: {readonly modifiers: ModifierFlags}
-}
+type ModifierFlags = Instance['system']['keyboard']['modifiers']
 
 export function createEvent<K extends EventType>(
   type: K,
   target: Element,
   init?: EventTypeInit<K>,
-  modifiers?: ModifierSource,
+  instance?: Instance,
 ) {
   const impl = implOf(target)
   const window =
@@ -124,7 +99,9 @@ export function createEvent<K extends EventType>(
       ? ((impl.doc as unknown as {defaultView: Window | null}).defaultView ??
         getWindow(target))
       : getWindow(target)
-  const {EventType, defaultInit} = eventMap[type]
+  const {EventType, defaultInit, nativeCtor, usesModifiers} = eventMap[type]
+  // The instance creates its System lazily. Only mouse, pointer and keyboard events need it.
+  const modifiers = usesModifiers ? instance?.system : undefined
   // Read for every event, like upstream's getEventConstructors(window): a test may install a
   // PointerEvent or MouseEvent subclass between events, or delete it again (React Aria's
   // installPointerEvent/installMouseEvent in beforeAll/afterAll).
@@ -137,7 +114,7 @@ export function createEvent<K extends EventType>(
   // that keeps its init (React Aria's FakePointerEvent reads `this._init`) must not receive a
   // reused init dictionary.
   if (impl !== null) {
-    if (Ctor != null && Ctor === NATIVE_CTORS[EventType]) {
+    if (Ctor != null && Ctor === nativeCtor) {
       return createNativeEvent(
         Ctor,
         EventType,
@@ -197,9 +174,6 @@ export function createEvent<K extends EventType>(
  *   `offsetX/offsetY/pageX/pageY` (not part of MouseEventInit) are set as own properties when
  *   given, exactly like upstream; otherwise they keep the native values, `clientX`/`clientY`
  *   without scrolling or layout, where upstream's read 0 (docs/deviations.md).
- *
- * TODO(user-event): re-verify against the events agent's final constructors (charCode on
- * KeyboardEventInit, modifier* members on EventModifierInit, clipboardData on ClipboardEventInit).
  */
 const EMPTY_INIT: NativeInit = Object.freeze({})
 
@@ -220,80 +194,29 @@ function modsFromSystem(m: ModifierFlags): number {
   return mask
 }
 
-const NATIVE_CTORS: Record<string, unknown> = {
-  Event: NativeEvent,
-  FocusEvent: NativeFocusEvent,
-  ClipboardEvent: NativeClipboardEvent,
-  InputEvent: NativeInputEvent,
-  KeyboardEvent: NativeKeyboardEvent,
-  MouseEvent: NativeMouseEvent,
-  PointerEvent: NativePointerEvent,
-}
-
+// V8 shares feedback for same-named reads on one local across switch cases.
+// Keep keyboard and input dictionaries out of the mouse/pointer feedback.
 function createNativeEvent(
   Ctor: EventConstructor,
   eventInterface: string,
   type: string,
   defaultInit: EventInit,
   init: object | undefined,
-  modifiers: ModifierSource | undefined,
+  modifiers: Instance['system'] | undefined,
 ): Event {
   const i = (init ?? EMPTY_INIT) as NativeInit
   const m = modifiers?.keyboard.modifiers
   let event: Event
   switch (eventInterface) {
-    case 'KeyboardEvent': {
-      if (
-        m !== undefined &&
-        i.view === undefined &&
-        i.detail === undefined &&
-        i.which === undefined &&
-        i.isComposing === undefined &&
-        i.modifierHyper === undefined &&
-        i.modifierSuper === undefined &&
-        (i.key === undefined || typeof i.key === 'string') &&
-        (i.code === undefined || typeof i.code === 'string') &&
-        (i.location === undefined || typeof i.location === 'number') &&
-        (i.charCode === undefined || typeof i.charCode === 'number') &&
-        (i.keyCode === undefined || typeof i.keyCode === 'number')
-      ) {
-        event = createFastKeyboardEvent(
-          type,
-          !!defaultInit.bubbles,
-          !!defaultInit.cancelable,
-          !!defaultInit.composed,
-          modsFromSystem(m),
-          i.key === undefined ? 'undefined' : i.key,
-          i.code === undefined ? 'undefined' : i.code,
-          i.location === undefined ? 0 : i.location >>> 0,
-          !!i.repeat,
-          i.charCode === undefined ? 0 : i.charCode >>> 0,
-          i.keyCode === undefined ? 0 : i.keyCode >>> 0,
-        ) as unknown as Event
-        break
-      }
-      fillKeyboardEventDict(KB_DICT, i, defaultInit, m)
-      try {
-        event = new Ctor(type, KB_DICT)
-      } finally {
-        KB_DICT.view = undefined
-      }
-      break
-    }
+    case 'KeyboardEvent':
+      return nativeKeyboardEvent(Ctor, type, defaultInit, i, m)
+    case 'InputEvent':
+      return nativeInputEvent(Ctor, type, defaultInit, i)
     case 'MouseEvent': {
       if (
         m !== undefined &&
         i.view === undefined &&
-        i.which === undefined &&
-        i.relatedTarget === undefined &&
-        i.movementX === undefined &&
-        i.movementY === undefined &&
-        i.screenX === undefined &&
-        i.screenY === undefined &&
-        i.clientX === undefined &&
-        i.clientY === undefined &&
-        i.x === undefined &&
-        i.y === undefined &&
+        hasDefaultMouseCoordinates(i) &&
         i.modifierHyper === undefined &&
         i.modifierSuper === undefined &&
         (i.detail === undefined || typeof i.detail === 'number') &&
@@ -326,16 +249,7 @@ function createNativeEvent(
         m !== undefined &&
         i.view === undefined &&
         i.detail === undefined &&
-        i.which === undefined &&
-        i.relatedTarget === undefined &&
-        i.movementX === undefined &&
-        i.movementY === undefined &&
-        i.screenX === undefined &&
-        i.screenY === undefined &&
-        i.clientX === undefined &&
-        i.clientY === undefined &&
-        i.x === undefined &&
-        i.y === undefined &&
+        hasDefaultMouseCoordinates(i) &&
         i.width === undefined &&
         i.height === undefined &&
         i.pressure === undefined &&
@@ -382,49 +296,120 @@ function createNativeEvent(
       }
       break
     }
-    case 'InputEvent': {
-      if (
-        i.view === undefined &&
-        i.detail === undefined &&
-        i.which === undefined &&
-        i.isComposing === undefined &&
-        i.dataTransfer === undefined &&
-        (i.data === undefined ||
-          i.data === null ||
-          typeof i.data === 'string') &&
-        (i.inputType === undefined || typeof i.inputType === 'string')
-      ) {
-        event = createFastInputEvent(
-          type,
-          !!defaultInit.bubbles,
-          !!defaultInit.cancelable,
-          !!defaultInit.composed,
-          i.data === undefined || i.data === null ? null : i.data,
-          i.inputType === undefined ? 'undefined' : i.inputType,
-        ) as unknown as Event
-        break
-      }
-      fillInputEventDict(INPUT_DICT, i, defaultInit)
-      try {
-        event = new Ctor(type, INPUT_DICT)
-      } finally {
-        INPUT_DICT.view = undefined
-        INPUT_DICT.dataTransfer = undefined
-      }
-      break
-    }
     default:
-      // FocusEvent, ClipboardEvent, Event: dispatchUIEvent passes modifiers only for mouse and
-      // keyboard events, and these constructors read no modifier, coordinate or pressure member.
-      event = new Ctor(type, {
-        ...i,
-        bubbles: defaultInit.bubbles,
-        cancelable: defaultInit.cancelable,
-        composed: defaultInit.composed,
-      })
+      return nativeBasicEvent(Ctor, type, defaultInit, init)
   }
+  // Only initMouseEvent (also used by pointer events) reads layout coordinates.
   if (init !== undefined) setLayoutMembers(event, i)
   return event
+}
+
+// Event, FocusEvent and ClipboardEvent have no modifiers or layout coordinates.
+// Native constructors consume their dictionaries synchronously.
+function nativeBasicEvent(
+  Ctor: EventConstructor,
+  type: string,
+  defaultInit: EventInit,
+  init: object | undefined,
+): Event {
+  if (init === undefined) return new Ctor(type, defaultInit)
+  return new Ctor(type, {
+    ...init,
+    bubbles: defaultInit.bubbles,
+    cancelable: defaultInit.cancelable,
+    composed: defaultInit.composed,
+  })
+}
+
+function nativeKeyboardEvent(
+  Ctor: EventConstructor,
+  type: string,
+  defaultInit: EventInit,
+  i: NativeInit,
+  m: ModifierFlags | undefined,
+): Event {
+  if (
+    m !== undefined &&
+    i.view === undefined &&
+    i.detail === undefined &&
+    i.which === undefined &&
+    i.isComposing === undefined &&
+    i.modifierHyper === undefined &&
+    i.modifierSuper === undefined &&
+    (i.key === undefined || typeof i.key === 'string') &&
+    (i.code === undefined || typeof i.code === 'string') &&
+    (i.location === undefined || typeof i.location === 'number') &&
+    (i.charCode === undefined || typeof i.charCode === 'number') &&
+    (i.keyCode === undefined || typeof i.keyCode === 'number')
+  ) {
+    return createFastKeyboardEvent(
+      type,
+      !!defaultInit.bubbles,
+      !!defaultInit.cancelable,
+      !!defaultInit.composed,
+      modsFromSystem(m),
+      i.key === undefined ? 'undefined' : i.key,
+      i.code === undefined ? 'undefined' : i.code,
+      i.location === undefined ? 0 : i.location >>> 0,
+      !!i.repeat,
+      i.charCode === undefined ? 0 : i.charCode >>> 0,
+      i.keyCode === undefined ? 0 : i.keyCode >>> 0,
+    ) as unknown as Event
+  }
+  fillKeyboardEventDict(KB_DICT, i, defaultInit, m)
+  try {
+    return new Ctor(type, KB_DICT)
+  } finally {
+    KB_DICT.view = undefined
+  }
+}
+
+function nativeInputEvent(
+  Ctor: EventConstructor,
+  type: string,
+  defaultInit: EventInit,
+  i: NativeInit,
+): Event {
+  if (
+    i.view === undefined &&
+    i.detail === undefined &&
+    i.which === undefined &&
+    i.isComposing === undefined &&
+    i.dataTransfer === undefined &&
+    (i.data === undefined || i.data === null || typeof i.data === 'string') &&
+    (i.inputType === undefined || typeof i.inputType === 'string')
+  ) {
+    return createFastInputEvent(
+      type,
+      !!defaultInit.bubbles,
+      !!defaultInit.cancelable,
+      !!defaultInit.composed,
+      i.data === undefined || i.data === null ? null : i.data,
+      i.inputType === undefined ? 'undefined' : i.inputType,
+    ) as unknown as Event
+  }
+  fillInputEventDict(INPUT_DICT, i, defaultInit)
+  try {
+    return new Ctor(type, INPUT_DICT)
+  } finally {
+    INPUT_DICT.view = undefined
+    INPUT_DICT.dataTransfer = undefined
+  }
+}
+
+function hasDefaultMouseCoordinates(i: NativeInit) {
+  return (
+    i.which === undefined &&
+    i.relatedTarget === undefined &&
+    i.movementX === undefined &&
+    i.movementY === undefined &&
+    i.screenX === undefined &&
+    i.screenY === undefined &&
+    i.clientX === undefined &&
+    i.clientY === undefined &&
+    i.x === undefined &&
+    i.y === undefined
+  )
 }
 
 type LayoutInit = {
@@ -777,7 +762,7 @@ function createFallbackPointerEvent(
   type: string,
   defaultInit: EventInit,
   init: object | undefined,
-  modifiers: ModifierSource | undefined,
+  modifiers: Instance['system'] | undefined,
 ): Event {
   const i = (init ?? EMPTY_INIT) as NativeInit
   fillMouseEventDict(MOUSE_DICT, i, defaultInit, modifiers?.keyboard.modifiers)

@@ -27,7 +27,7 @@ import {
   HTML_NS,
   SVG_NS,
 } from "../nodes/constants.ts";
-import { T, isTableCollapseTag } from "../nodes/tags.ts";
+import { T, isTableCollapseTag, valuesByTag } from "../nodes/tags.ts";
 import { attr, classTokens, asciiLowercase } from "../nodes/attributes.ts";
 import { isInclusiveAncestor, nextElementInTree, shadowHostImpl, shadowRootImpl, treeRoot } from "../nodes/traverse.ts";
 import {
@@ -635,6 +635,17 @@ function sameEnvironment(a: MediaEnvironment, b: MediaEnvironment): boolean {
 
 // --- UA defaults -------------------------------------------------------------------------------
 
+// Scripting is enabled, so noscript is hidden (as in jsdom 31).
+// oxfmt-ignore
+const UA_DISPLAY = valuesByTag("inline", {
+  none: "area base basefont datalist head link meta noembed noframes param rp script style template title noscript",
+  block: "html body address blockquote center div figure figcaption footer form header hr legend listing main p plaintext pre search xmp details summary dir dd dl dt menu ol ul article aside h1 h2 h3 h4 h5 h6 hgroup nav section fieldset optgroup option frameset frame",
+  "list-item": "li", table: "table", "table-caption": "caption", "table-column-group": "colgroup",
+  "table-column": "col", "table-header-group": "thead", "table-row-group": "tbody", "table-footer-group": "tfoot",
+  "table-row": "tr", "table-cell": "td th", "inline-block": "input button select textarea meter progress marquee",
+  ruby: "ruby", "ruby-text": "rt", contents: "slot",
+});
+
 /**
  * UA `display` (https://html.spec.whatwg.org/#rendering), including the hidden-elements rules
  * (https://html.spec.whatwg.org/#hidden-elements). `[hidden]` and `dialog:not([open])` are
@@ -659,115 +670,17 @@ export function uaDisplay(el: NodeImpl): string {
     )
       return "none";
   }
-  switch (el.tag) {
-    case T.area:
-    case T.base:
-    case T.basefont:
-    case T.datalist:
-    case T.head:
-    case T.link:
-    case T.meta:
-    case T.noembed:
-    case T.noframes:
-    case T.param:
-    case T.rp:
-    case T.script:
-    case T.style:
-    case T.template:
-    case T.title:
-    // `@media (scripting) { noscript { display: none !important } }`: scripting is enabled here
-    // (the `scripting` media feature; scripts are the test's, not the page's), as in jsdom 31.
-    case T.noscript:
-      return "none";
-    case T.dialog:
-      // dialog:not([open]) { display: none } / dialog:popover-open { display: block } — https://html.spec.whatwg.org/#flow-content-3
-      return attr(el, "open") === null && !predicates["popover-open"](el) ? "none" : "block";
-    case T.html:
-    case T.body:
-    case T.address:
-    case T.blockquote:
-    case T.center:
-    case T.div:
-    case T.figure:
-    case T.figcaption:
-    case T.footer:
-    case T.form:
-    case T.header:
-    case T.hr:
-    case T.legend:
-    case T.listing:
-    case T.main:
-    case T.p:
-    case T.plaintext:
-    case T.pre:
-    case T.search:
-    case T.xmp:
-    case T.details:
-    case T.summary:
-    case T.dir:
-    case T.dd:
-    case T.dl:
-    case T.dt:
-    case T.menu:
-    case T.ol:
-    case T.ul:
-    case T.article:
-    case T.aside:
-    case T.h1:
-    case T.h2:
-    case T.h3:
-    case T.h4:
-    case T.h5:
-    case T.h6:
-    case T.hgroup:
-    case T.nav:
-    case T.section:
-    case T.fieldset:
-    case T.optgroup:
-    case T.option:
-    case T.frameset:
-    case T.frame:
-      return "block";
-    case T.li:
-      return "list-item";
-    case T.table:
-      return "table";
-    case T.caption:
-      return "table-caption";
-    case T.colgroup:
-      return "table-column-group";
-    case T.col:
-      return "table-column";
-    case T.thead:
-      return "table-header-group";
-    case T.tbody:
-      return "table-row-group";
-    case T.tfoot:
-      return "table-footer-group";
-    case T.tr:
-      return "table-row";
-    case T.td:
-    case T.th:
-      return "table-cell";
-    case T.input: {
-      const t = attr(el, "type");
-      return t !== null && asciiLowercase(t) === "hidden" ? "none" : "inline-block";
-    }
-    case T.button:
-    case T.select:
-    case T.textarea:
-    case T.meter:
-    case T.progress:
-    case T.marquee:
-      return "inline-block";
-    case T.ruby:
-      return "ruby";
-    case T.rt:
-      return "ruby-text";
-    case T.slot:
-      return "contents";
+  if (el.tag === T.dialog) {
+    // dialog:not([open]) { display: none } / dialog:popover-open { display: block } — https://html.spec.whatwg.org/#flow-content-3
+    return attr(el, "open") === null && !predicates["popover-open"](el) ? "none" : "block";
   }
-  return "inline";
+  if (el.tag === T.input && isHiddenInput(el)) return "none";
+  return UA_DISPLAY[el.tag];
+}
+
+function isHiddenInput(el: NodeImpl): boolean {
+  const t = attr(el, "type");
+  return t !== null && asciiLowercase(t) === "hidden";
 }
 
 // https://svgwg.org/svg2-draft/styling.html#UAStyleSheet: `defs, clipPath, mask, marker, desc,
@@ -787,9 +700,7 @@ function svgNeverRendered(el: NodeImpl): boolean {
 function uaDisplayImportant(el: NodeImpl): boolean {
   if (el.ns === SVG_NS) return svgNeverRendered(el);
   if (el.tag === T.noscript && el.ns === HTML_NS) return true;
-  if (el.tag !== T.input || el.ns !== HTML_NS) return false;
-  const t = attr(el, "type");
-  return t !== null && asciiLowercase(t) === "hidden";
+  return el.tag === T.input && el.ns === HTML_NS && isHiddenInput(el);
 }
 
 /**
@@ -2003,7 +1914,7 @@ export function computedValueOf(rec: StyleRecord, prop: string): string {
   const longhands = PENDING_LONGHANDS.get(prop);
   if (longhands !== undefined) {
     const vals: string[] = [];
-    for (const l of longhands) vals.push(computedValueOf(rec, l));
+    for (let i = 0; i < longhands.length; i++) vals.push(computedValueOf(rec, longhands[i]));
     // `background` serializes in its short (declared-style) form, as jsdom <= 26 and happy-dom
     // do: `toHaveStyle({background: "red"})` is a staple of suites written against them, and
     // browsers' long form ("rgb(255, 0, 0) none repeat scroll 0% 0% / auto ...") matches no
@@ -2630,35 +2541,36 @@ export function computedValueCanonical(el: NodeImpl, prop: string, pseudo?: stri
       return "visible";
     }
     if (plain(el)) {
-      if (prop === "overflow") return "visible";
-      if (prop === "direction") {
-        const d = plainDirection(el);
-        if (d !== null) return d;
-      } else if (borderStyleFor(prop) !== null) {
-        return "0px";
-      } else if (isCustomPropertyName(prop)) {
-        if (inlineStyleCount(el.doc) === 0) return "";
-        let p = inheritanceParent(el);
-        while (p !== null && plain(p)) p = inheritanceParent(p);
-        if (p === null) return "";
-        return computedValueOf(styleRecord(p), prop);
-      } else if (!PENDING_LONGHANDS.has(prop) && !UA_STYLED_PROPS.has(prop)) {
-        const info = propertyInfo(prop);
-        if (info === undefined) return "";
-        if (info.inherited && inlineStyleCount(el.doc) !== 0) {
-          let p = inheritanceParent(el);
-          while (p !== null && plain(p)) p = inheritanceParent(p);
-          if (p !== null) return computedValueOf(styleRecord(p), prop);
-        }
-        if (info.initial === "") return "";
-        if ((grammarFor(prop).types & G_COLOR) === 0) return info.initial;
-        if (asciiLowercase(info.initial) !== "currentcolor") {
-          return computedColorMode === "specified" ? info.initial : computeColor(info.initial, "");
-        }
-      }
+      const value = plainValue(el, prop);
+      if (value !== null) return value;
     }
   }
   return computedValueOf(recordFor(el, kind), prop);
+}
+
+/** Null requests the full cascade. Inherited values can skip every unstyled ancestor. */
+function plainValue(el: NodeImpl, prop: string): string | null {
+  if (prop === "overflow") return "visible";
+  if (prop === "direction") return plainDirection(el);
+  if (borderStyleFor(prop) !== null) return "0px";
+  if (isCustomPropertyName(prop)) return styledAncestorValue(el, prop) ?? "";
+  if (PENDING_LONGHANDS.has(prop) || UA_STYLED_PROPS.has(prop)) return null;
+  const info = propertyInfo(prop);
+  if (info === undefined) return "";
+  if (info.inherited) {
+    const inherited = styledAncestorValue(el, prop);
+    if (inherited !== null) return inherited;
+  }
+  if (info.initial === "" || (grammarFor(prop).types & G_COLOR) === 0) return info.initial;
+  if (asciiLowercase(info.initial) === "currentcolor") return null;
+  return computedColorMode === "specified" ? info.initial : computeColor(info.initial, "");
+}
+
+function styledAncestorValue(el: NodeImpl, prop: string): string | null {
+  if (inlineStyleCount(el.doc) === 0) return null;
+  let p = inheritanceParent(el);
+  while (p !== null && plain(p)) p = inheritanceParent(p);
+  return p === null ? null : computedValueOf(styleRecord(p), prop);
 }
 
 /** Computed value of `property` for an element (or its ::before/::after). "" for unknown pseudo-elements. */
