@@ -90,6 +90,19 @@ describe("update style attribute for — https://drafts.csswg.org/cssom/#update-
       expectBoth((el) => el.getAttributeNS(null, "style"), [FIRST, SECOND]);
     });
 
+    test("a namespaced style attribute stays separate from deferred inline CSS", () => {
+      const { document } = createWindow();
+      const el = document.createElement("div") as HTMLElement;
+      el.setAttributeNS("urn:test", "style", "other");
+      el.style.color = "red";
+      expect(el.getAttribute("STYLE")).toBe("other");
+      expectDirtyStyle(el);
+      el.removeAttribute("style");
+      expectDirtyStyle(el);
+      expect(el.getAttributeNS(null, "style")).toBe("color: red;");
+      expect(el.getAttributeNS("urn:test", "style")).toBeNull();
+    });
+
     test("hasAttribute, getAttributeNames and attributes.length see the attribute the first write created", () => {
       expectBoth(
         (el) => [el.hasAttribute("style"), el.getAttributeNames(), el.attributes.length],
