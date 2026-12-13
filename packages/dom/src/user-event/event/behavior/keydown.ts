@@ -22,119 +22,87 @@ import {
   setSelectionRange,
 } from '../selection/index.ts'
 import {walkRadio} from '../radio.ts'
-import {type BehaviorPlugin} from './index.ts'
-import {behavior} from './registry.ts'
+import {behavior, type BehaviorPlugin} from './registry.ts'
+
+type KeyAction = BehaviorPlugin<'keydown'>
+
+const arrow: KeyAction = ({key}, target, instance) => {
+  const direction = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1
+  if (isElementType(target, 'input', {type: 'radio'} as const)) {
+    return () => walkRadio(instance, target, direction)
+  }
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    return () => moveSelection(target, direction)
+  }
+}
+
+const remove: KeyAction = ({key}, target, instance) => {
+  if (isEditable(target)) {
+    const type =
+      key === 'Backspace' ? 'deleteContentBackward' : 'deleteContentForward'
+    return () => input(instance, target, '', type)
+  }
+}
+
+const homeEnd: KeyAction = ({key}, target) => {
+  if (
+    isElementType(target, ['input', 'textarea']) ||
+    isContentEditable(target)
+  ) {
+    return () => {
+      const pos =
+        key === 'Home' ? 0 : (getValueOrTextContent(target)?.length ?? 0)
+      setSelectionRange(target, pos, pos)
+    }
+  }
+}
+
+const page: KeyAction = ({key}, target) => {
+  if (isElementType(target, 'input')) {
+    return () => {
+      const pos = key === 'PageUp' ? 0 : getUIValue(target).length
+      setSelectionRange(target, pos, pos)
+    }
+  }
+}
+
+const tab: KeyAction = (event, target, instance) => () => {
+  // A keydown listener may have moved focus.
+  const dest = getTabDestination(
+    getActiveElementOrBody(instance.config.document),
+    instance.system.keyboard.modifiers.Shift,
+  )
+  focusElement(dest)
+  if (hasOwnSelection(dest)) {
+    setUISelection(dest, {anchorOffset: 0, focusOffset: dest.value.length})
+  }
+}
+
+function keyAction(key: string): KeyAction | undefined {
+  switch (key) {
+    case 'ArrowDown':
+    case 'ArrowUp':
+    case 'ArrowLeft':
+    case 'ArrowRight':
+      return arrow
+    case 'Backspace':
+    case 'Delete':
+      return remove
+    case 'End':
+    case 'Home':
+      return homeEnd
+    case 'PageDown':
+    case 'PageUp':
+      return page
+    case 'Tab':
+      return tab
+  }
+}
 
 behavior.keydown = (event, target, instance) => {
-  return (
-    keydownBehavior[event.key]?.(event, target, instance) ??
-    combinationBehavior(event, target, instance)
-  )
-}
-
-const keydownBehavior: {
-  [key: string]: BehaviorPlugin<'keydown'> | undefined
-} = {
-  ArrowDown: (event, target, instance) => {
-    /* istanbul ignore else */
-    if (isElementType(target, 'input', {type: 'radio'} as const)) {
-      return () => walkRadio(instance, target, 1)
-    }
-  },
-  ArrowLeft: (event, target, instance) => {
-    if (isElementType(target, 'input', {type: 'radio'} as const)) {
-      return () => walkRadio(instance, target, -1)
-    }
-    return () => moveSelection(target, -1)
-  },
-  ArrowRight: (event, target, instance) => {
-    if (isElementType(target, 'input', {type: 'radio'} as const)) {
-      return () => walkRadio(instance, target, 1)
-    }
-    return () => moveSelection(target, 1)
-  },
-  ArrowUp: (event, target, instance) => {
-    /* istanbul ignore else */
-    if (isElementType(target, 'input', {type: 'radio'} as const)) {
-      return () => walkRadio(instance, target, -1)
-    }
-  },
-  Backspace: (event, target, instance) => {
-    if (isEditable(target)) {
-      return () => {
-        input(instance, target, '', 'deleteContentBackward')
-      }
-    }
-  },
-  Delete: (event, target, instance) => {
-    if (isEditable(target)) {
-      return () => {
-        input(instance, target, '', 'deleteContentForward')
-      }
-    }
-  },
-  End: (event, target) => {
-    if (
-      isElementType(target, ['input', 'textarea']) ||
-      isContentEditable(target)
-    ) {
-      return () => {
-        const newPos =
-          getValueOrTextContent(target)?.length ?? /* istanbul ignore next */ 0
-        setSelectionRange(target, newPos, newPos)
-      }
-    }
-  },
-  Home: (event, target) => {
-    if (
-      isElementType(target, ['input', 'textarea']) ||
-      isContentEditable(target)
-    ) {
-      return () => {
-        setSelectionRange(target, 0, 0)
-      }
-    }
-  },
-  PageDown: (event, target) => {
-    if (isElementType(target, ['input'])) {
-      return () => {
-        const newPos = getUIValue(target).length
-        setSelectionRange(target, newPos, newPos)
-      }
-    }
-  },
-  PageUp: (event, target) => {
-    if (isElementType(target, ['input'])) {
-      return () => {
-        setSelectionRange(target, 0, 0)
-      }
-    }
-  },
-  Tab: (event, target, instance) => {
-    return () => {
-      const dest = getTabDestination(
-        // get target here because target would be stale, it's the element that keydown happened on, but
-        // focus may have been moved to another element so that browser tab behaviour picks up from there
-        getActiveElementOrBody(instance.config.document),
-        instance.system.keyboard.modifiers.Shift,
-      )
-      focusElement(dest)
-      if (hasOwnSelection(dest)) {
-        setUISelection(dest, {
-          anchorOffset: 0,
-          focusOffset: dest.value.length,
-        })
-      }
-    }
-  },
-}
-
-const combinationBehavior: BehaviorPlugin<'keydown'> = (
-  event,
-  target,
-  instance,
-) => {
+  const action = keyAction(event.key)?.(event, target, instance)
+  if (action) return action
   if (event.code === 'KeyA' && instance.system.keyboard.modifiers.Control) {
-    return () => selectAll(target)
+    return selectAll.bind(null, target)
   }
 }

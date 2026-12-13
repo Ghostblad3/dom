@@ -15,4 +15,4 @@ export interface BehaviorPlugin<Type extends EventType> {
 
 export const behavior: {
   [Type in EventType]?: BehaviorPlugin<Type>
-} = {}
+} = Object.create(null)
