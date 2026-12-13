@@ -78,11 +78,11 @@ import {
   type ListenerType,
 } from "./listeners.ts";
 import { noteChangeDispatch } from "../html/forms/user-validity.ts";
-import { $globalObject, $host, $impl, $listeners, $window } from "../keys.ts";
+import { $globalObject, $impl, $listeners, $window } from "../keys.ts";
 
 type NodeLike = EventTarget & { [$impl]: NodeImpl };
 type MaybeNode = EventTarget & { [$impl]?: NodeImpl };
-type ShadowRootLike = { [$host]: EventTarget | null; mode?: string };
+type ShadowRootLike = { mode?: string };
 
 // --- window.event ---------------------------------------------------------------------------
 // https://html.spec.whatwg.org/#current-event — one value for the (single) current window.
@@ -146,13 +146,13 @@ function isAssigned(impl: NodeImpl): boolean {
 // --- get the parent -------------------------------------------------------------------------
 
 /**
- * "Get the parent" for a node whose NodeImpl is `impl` (`node` is its wrapper).
+ * "Get the parent" for a node whose NodeImpl is `impl`.
  * https://dom.spec.whatwg.org/#get-the-parent — Node: its assigned slot, if any, else its
  * parent; ShadowRoot: null for a non-composed event whose path started inside it, otherwise
  * its host. Document and Window override `_getTheParent` instead (see the header).
  * The caller's fast path handles the plain-parent case inline; this covers the rest.
  */
-function nodeParentOf(impl: NodeImpl, node: EventTarget, event: Event): EventTarget | null {
+function nodeParentOf(impl: NodeImpl, event: Event): EventTarget | null {
   const parent = impl.parent;
   if (parent !== null && (parent.flags & F_HAS_SHADOW) !== 0) {
     const slot = assignedSlot(impl);
@@ -164,14 +164,14 @@ function nodeParentOf(impl: NodeImpl, node: EventTarget, event: Event): EventTar
       const first = (PATH[s.pathStart] as MaybeNode)[$impl];
       if (first !== undefined && treeRoot(first) === impl) return null;
     }
-    return (node as unknown as ShadowRootLike)[$host];
+    return impl.fragmentHost!.node;
   }
   return parent?.node ?? null;
 }
 
 /** `Node._getTheParent` delegates here (the dispatch algorithm itself inlines it). */
 export function nodeGetTheParent(node: NodeLike, event: Event): EventTarget | null {
-  return nodeParentOf(node[$impl], node, event);
+  return nodeParentOf(node[$impl], event);
 }
 
 /** Whether retargeting `a` can ever change it (it is a node in a shadow tree). */
@@ -191,7 +191,7 @@ export function retarget(a: EventTarget | null, b: EventTarget): EventTarget | n
     if ((root.flags & F_SHADOW_ROOT) === 0) return a;
     const bi = (b as MaybeNode)[$impl];
     if (bi !== undefined && isShadowIncludingInclusiveAncestor(root, bi)) return a;
-    a = (root.node as unknown as ShadowRootLike)[$host];
+    a = root.fragmentHost!.node;
   }
 }
 
@@ -434,7 +434,7 @@ export function dispatchWithState(
               pi = p;
               sameRoot = true;
             } else {
-              parent = nodeParentOf(itemImpl, item, event);
+              parent = nodeParentOf(itemImpl, event);
               pi = parent === null ? undefined : (parent as MaybeNode)[$impl];
               sameRoot = pi !== undefined && pi === p;
             }

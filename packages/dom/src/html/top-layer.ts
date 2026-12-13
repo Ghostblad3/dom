@@ -14,27 +14,20 @@
 // Overlay transitions do not exist, so "request an element to be removed from the top layer"
 // removes it immediately.
 
-import {
-  ELEMENT_NODE,
-  F_ATTR_HOOK,
-  F_CONNECT_HOOK,
-  F_CONNECTED,
-  F_HAS_SHADOW,
-  F_SHADOW_ROOT,
-  HTML_NS,
-} from "../nodes/constants.ts";
+import { ELEMENT_NODE, F_ATTR_HOOK, F_CONNECT_HOOK, F_CONNECTED, F_HAS_SHADOW, HTML_NS } from "../nodes/constants.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import type { Document } from "../nodes/Document.ts";
 import type { Element } from "../nodes/Element.ts";
 import type { Event } from "../events/Event.ts";
 import { T } from "../nodes/tags.ts";
+import { shadowHostImpl } from "../nodes/traverse.ts";
 import { assignedSlotForEventPath } from "../nodes/slots.ts";
 import { setPostDispatchHook } from "../events/dispatch.ts";
 import { contentAttr } from "./reflect.ts";
 import { fireToggleEvent, queueToggleTask, type ToggleTask } from "./events.ts";
 import { targetPopover } from "./invokers.ts";
 import { isShadowIncludingInclusiveAncestor } from "./shared.ts";
-import { $focused, $host, $impl, $styleVersion, $window } from "../keys.ts";
+import { $focused, $impl, $styleVersion, $window } from "../keys.ts";
 
 /** https://html.spec.whatwg.org/#close-watcher */
 export interface CloseWatcher {
@@ -215,11 +208,7 @@ export function flatParent(n: NodeImpl): NodeImpl | null {
     }
     return p;
   }
-  if ((n.flags & F_SHADOW_ROOT) !== 0) {
-    const host = (n.node as unknown as { [$host]: Element | null })[$host];
-    return host === null ? null : host[$impl];
-  }
-  return null;
+  return shadowHostImpl(n);
 }
 
 function isFlatInclusiveAncestor(a: NodeImpl, b: NodeImpl): boolean {

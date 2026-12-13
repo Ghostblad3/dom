@@ -20,7 +20,6 @@ import {
   $declarative,
   $delegatesFocus,
   $focused,
-  $host,
   $impl,
   $mode,
   $serializable,
@@ -69,7 +68,7 @@ export class ShadowRoot extends DocumentFragment {
     impl.flags |= F_SHADOW_ROOT;
     // Connectedness is shadow-including: a shadow root is connected iff its host is.
     if ((host[$impl].flags & F_CONNECTED) !== 0) impl.flags |= F_CONNECTED;
-    this[$host] = host;
+    impl.fragmentHost = host[$impl];
     this[$mode] = mode;
     this[$delegatesFocus] = delegatesFocus;
     this[$slotAssignment] = slotAssignment;
@@ -84,7 +83,7 @@ export class ShadowRoot extends DocumentFragment {
   }
 
   get host(): Element {
-    return this[$host]!;
+    return this[$impl].fragmentHost!.node as Element;
   }
 
   get delegatesFocus(): boolean {
@@ -109,7 +108,7 @@ export class ShadowRoot extends DocumentFragment {
   }
 
   set innerHTML(value: string) {
-    const fragment = parseFragment(value === null ? "" : String(value), this[$host]![$impl]);
+    const fragment = parseFragment(value === null ? "" : String(value), this[$impl].fragmentHost!);
     this._replaceAll(fragment.node);
   }
 
@@ -134,8 +133,7 @@ export class ShadowRoot extends DocumentFragment {
       const root = treeRoot(candidate);
       if (root === self) return candidate.node as Element;
       if ((root.flags & F_SHADOW_ROOT) === 0) return null;
-      const host = (root.node as ShadowRoot)[$host];
-      candidate = host === null ? null : host[$impl];
+      candidate = root.fragmentHost;
     }
     return null;
   }

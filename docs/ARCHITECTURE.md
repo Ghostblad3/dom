@@ -106,7 +106,7 @@ serialization) operate on `NodeImpl`.
 | `flags` | `F_*` bitmask (`constants.ts`: connected, HTML, active hooks, etc.) |
 | `tag` | Integer ID for known HTML tags (`tags.ts`), `0` otherwise |
 | `name` | Local name / doctype name / PI target / attr local name |
-| `namespace` | Shared namespace and prefix pair for unprefixed HTML, SVG, MathML and null namespaces. Other pairs belong to their own node. Read via `ns` and `prefix`. |
+| `metadata` | Unprefixed HTML, SVG, MathML and null namespaces share namespace and prefix pairs. Shadow roots and template contents use this slot for their host link. Read via `ns`, `prefix` and `fragmentHost`. |
 | `attrs` | `AttrRecord[]` in attribute order, or `null` |
 | `idOrData` | Elements mirror their `id` for the ID index and selectors. Other nodes use `data` for character data, detached attribute values or a doctype's public ID. The inapplicable getter returns `""`. |
 | `classes` | Cached split class tokens (`null` when invalidated) |
