@@ -1,5 +1,5 @@
 {
-  "packages/dom": "0.5.2",
-  "packages/jest-environment": "0.5.2",
-  "packages/sentry-tests": "0.1.14"
+  "packages/dom": "0.5.3",
+  "packages/jest-environment": "0.5.3",
+  "packages/sentry-tests": "0.1.15"
 }

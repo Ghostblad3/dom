@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.3](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.2...@ctrl/dom@0.5.3) (2026-12-13)
+
+
+### Performance
+
+* **dom:** Speed up window setup and stabilize shadow host lookups ([#53](https://github.com/scttcper/dom/issues/53)) ([aa29634](https://github.com/scttcper/dom/commit/aa29634029e76ef84ee4d5a1d17bb8685e0cafa7))
+
 ## [0.5.2](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.1...@ctrl/dom@0.5.2) (2026-12-12)
 
 
