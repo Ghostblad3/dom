@@ -239,6 +239,54 @@ small component): render + cleanup 12.7 µs against 10.9 µs for `createRoot` + 
 `fireEvent.click` 8.58 against 8.39 µs for `act(() => button.click())`. What is left of ours in a
 render is the result object with its ~50 bound queries, the container and the root bookkeeping.
 
+### Window and style setup (2026-12-12)
+
+Compared with 0.5.2 (`f574e247`), workers install event handlers from shared descriptors,
+define Window interfaces on a null-prototype holder before attaching it, and copy whole
+words when converting dashed CSS names. The two event handler caches keep body and
+frameset forwarding separate from handlers on the element itself.
+
+On Node 26.15.0 with a warm compile cache, 60 pairs of fresh processes alternated which
+build ran first. Median wall times for the built packages on an Apple M4 Max:
+
+| Operation | 0.5.2 | Updated | Pairs faster |
+| --- | ---: | ---: | ---: |
+| First window and `createElement("div")` | 1.113 ms | 0.922 ms | 51/60 |
+| First `div.style.display = "flex"` | 1.545 ms | 1.460 ms | 47/60 |
+| DOM import through that style write | 14.64 ms | 13.87 ms | 40/60 |
+| Separate run from `loadEnv("ctrl-dom-full")` through a React button render, role query and cleanup | 50.27 ms | 49.72 ms | 35/60 |
+
+After forced GC in 20 more pairs, median heap growth from before DOM import through
+the first style write fell by 23,272 bytes. This measures retained heap. Total bytes
+allocated through React cleanup varied too much to establish a reduction.
+
+Base UI `interactions` with seven isolated workers in `ctrl-dom-full` showed no consistent
+suite speedup. After one warmup per build, each won two of four alternating pairs.
+Median wall time went from 11.82 to 11.95 s and CPU from 101.18 to 101.81 s. All 5,116
+active tests passed in every run across 156 files.
+
+**Keyboard and pointer follow-up.** Removing two registry wrappers, sharing mouse
+dispatch code and reusing unchanged pointer locations saved another 1,015 bytes of
+built JavaScript across both formats. The timing comparison here uses the startup
+changes above in both builds. For `react/fill-10-submit` the first five pairs showed
+a 4% slowdown. With 12 alternating pairs of fresh processes, 55 warmups and 90
+measured iterations each, the median of process medians was 4.86 → 4.84 ms.
+The updated build won seven pairs. Neither result establishes a consistent speedup.
+
+**Combined changes.** A fresh set of 60 pairs against the same 0.5.2 build
+included the later keyboard, CSS, shadow host and attribute changes.
+Creating the first window and div took 0.932 → 0.788 ms (59 pairs faster),
+the first display write took 1.355 → 1.256 ms (54 pairs faster), and the full
+React render through cleanup took 47.33 → 47.31 ms (33 pairs faster).
+Median cumulative V8 allocation from before `loadEnv` through React cleanup
+increased from 65.06 to 68.23 MB in this run. This includes temporary objects.
+
+Across nine more pairs, mounting a React toggle in a shadow root, querying it
+by role, focusing, clicking and unmounting took 46.6 → 47.1 µs. A narrower
+test of 200,000 composed root lookups on 32 shadow trees with 12 different
+wrapper shapes took 1.78 → 1.13 ms (five pairs). The host lookup now reads
+the same internal metadata shape on every node.
+
 ### V8 startup snapshot: works, does not pay
 
 `node --snapshot-blob x --build-snapshot entry.cjs` snapshots the evaluated DOM bundle.
@@ -567,6 +615,23 @@ Remaining loops:
   9 µs per add).
 - Unmatched `.a ~ .b`, `:has()` and descendant selectors rescan siblings, subtrees or ancestors
   per candidate, as browser query paths do.
+
+**Reading V8 bailout stacks** (Node 26.15.0). From the repository root, after building,
+run one worker directly to keep its trace separate from other workers.
+
+```sh
+node --trace-deopt-verbose --trace-file-names --trace-opt --expose-gc \
+  bench/worker.ts react/styled-form-rerender ctrl-dom-full 60 20 > /tmp/dom-deopt.log 2>&1
+rg 'bailout \(kind:|;;; deoptimize at|reading input frame' /tmp/dom-deopt.log
+```
+
+Each bailout has one reason. `deoptimize at` starts at the failing expression and
+follows the inlining chain outward. `reading input frame` lists the reconstructed
+frames in the opposite order. Group by the innermost bundle position and reason.
+For example, the first stylesheet in a shared React environment caused four
+bailouts at the same `css.shadows` read in `mainRuleIndex`. Three came from
+TurboFan callers that had inlined it. None repeated in 20 mixed rounds.
+Use untraced runs for timings.
 
 **Mixed React interactions and V8** (2026-12-11, Node 26.15.0, React 19.3.1).
 The isolated runs used the built `ctrl-dom-full` stack, 40 warmups and 75 verified
