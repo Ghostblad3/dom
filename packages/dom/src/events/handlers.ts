@@ -139,39 +139,6 @@ export function setEventHandler(target: EventTarget, type: string, value: unknow
   addEventListener(target, type, entry.listener, false);
 }
 
-type HandlerAccessor = { get(this: EventTarget): unknown; set(this: EventTarget, value: unknown): void };
-
-/** Accessors without target resolution, shared by every prototype that installs `type`. */
-const directAccessors = new Map<string, HandlerAccessor>();
-
-function handlerAccessor(type: string, resolve: ((self: EventTarget) => EventTarget | null) | null): HandlerAccessor {
-  if (resolve === null) {
-    let a = directAccessors.get(type);
-    if (a === undefined) {
-      a = {
-        get(this: EventTarget) {
-          return getEventHandler(this, type);
-        },
-        set(this: EventTarget, value: unknown) {
-          setEventHandler(this, type, value);
-        },
-      };
-      directAccessors.set(type, a);
-    }
-    return a;
-  }
-  return {
-    get(this: EventTarget) {
-      const target = resolve(this);
-      return target === null ? null : getEventHandler(target, type);
-    },
-    set(this: EventTarget, value: unknown) {
-      const target = resolve(this);
-      if (target !== null) setEventHandler(target, type, value);
-    },
-  };
-}
-
 /**
  * Handlers whose event handler event type differs from the name after "on": the legacy prefixed
  * animation/transition handlers listen for the camel-cased types
@@ -184,15 +151,6 @@ const HANDLER_EVENT_TYPES: Readonly<Record<string, string>> = {
   webkittransitionend: "webkitTransitionEnd",
 };
 
-function addHandler(
-  descriptors: PropertyDescriptorMap,
-  name: string,
-  resolve: ((self: EventTarget) => EventTarget | null) | null,
-): void {
-  const { get, set } = handlerAccessor(HANDLER_EVENT_TYPES[name] ?? name, resolve);
-  descriptors["on" + name] = { configurable: true, enumerable: true, get, set };
-}
-
 /** https://html.spec.whatwg.org/#determining-the-target-of-an-event-handler (body/frameset → Window). */
 function bodyWindow(self: EventTarget): EventTarget | null {
   const impl = (self as unknown as { [$impl]?: { doc: { [$window]: EventTarget | null } } })[$impl];
@@ -201,39 +159,43 @@ function bodyWindow(self: EventTarget): EventTarget | null {
 
 export type EventHandlersKind = "element" | "body" | "document" | "window";
 
-let globalDescriptors: PropertyDescriptorMap | null = null;
-let bodyDescriptors: PropertyDescriptorMap | null = null;
+// Share each descriptor across prototypes. Body and frameset forward to their
+// window, so those accessors have a separate cache.
+const direct = new Map<string, PropertyDescriptor>();
+const forwarded = new Map<string, PropertyDescriptor>();
 
-/** Install the `on*` IDL attributes for an interface prototype (see the header comment). */
-export function installEventHandlers(proto: object, kind: EventHandlersKind): void {
-  // One defineProperties call per prototype (startup: about half the cost of one call per name),
-  // reusing the descriptor maps across prototypes that share the same handler set.
-  if (kind === "body") {
-    if (bodyDescriptors === null) {
-      bodyDescriptors = {};
-      for (const type of WINDOW_REFLECTING_BODY_EVENTS) addHandler(bodyDescriptors, type, bodyWindow);
-      for (const type of WINDOW_EVENT_HANDLER_EVENTS) addHandler(bodyDescriptors, type, bodyWindow);
-    }
-    Object.defineProperties(proto, bodyDescriptors);
-    return;
-  }
-  if (globalDescriptors === null) {
-    globalDescriptors = {};
-    for (const type of GLOBAL_EVENT_HANDLER_EVENTS) addHandler(globalDescriptors, type, null);
-  }
-  if (kind === "element") {
-    Object.defineProperties(proto, globalDescriptors);
-    return;
-  }
-  const descriptors: PropertyDescriptorMap = { ...globalDescriptors };
-  if (kind === "window") for (const type of WINDOW_EVENT_HANDLER_EVENTS) addHandler(descriptors, type, null);
-  else if (kind === "document") for (const type of DOCUMENT_EVENTS) addHandler(descriptors, type, null);
-  Object.defineProperties(proto, descriptors);
+function handlerDescriptor(name: string, forward: boolean): PropertyDescriptor {
+  const cache = forward ? forwarded : direct;
+  const cached = cache.get(name);
+  if (cached !== undefined) return cached;
+  const type = HANDLER_EVENT_TYPES[name] ?? name;
+  const descriptor = {
+    configurable: true,
+    enumerable: true,
+    get(this: EventTarget) {
+      const target = forward ? bodyWindow(this) : this;
+      return target === null ? null : getEventHandler(target, type);
+    },
+    set(this: EventTarget, value: unknown) {
+      const target = forward ? bodyWindow(this) : this;
+      if (target !== null) setEventHandler(target, type, value);
+    },
+  };
+  cache.set(name, descriptor);
+  return descriptor;
 }
 
-/** Install plain `on<type>` attributes (no target resolution), e.g. XMLHttpRequestEventTarget's and FileReader's. */
-export function defineEventHandlers(proto: object, types: readonly string[]): void {
-  const descriptors: PropertyDescriptorMap = {};
-  for (const type of types) addHandler(descriptors, type, null);
-  Object.defineProperties(proto, descriptors);
+export function installEventHandlers(proto: object, kind: EventHandlersKind): void {
+  if (kind === "body") {
+    defineEventHandlers(proto, WINDOW_REFLECTING_BODY_EVENTS, true);
+    defineEventHandlers(proto, WINDOW_EVENT_HANDLER_EVENTS, true);
+    return;
+  }
+  defineEventHandlers(proto, GLOBAL_EVENT_HANDLER_EVENTS);
+  if (kind === "window") defineEventHandlers(proto, WINDOW_EVENT_HANDLER_EVENTS);
+  else if (kind === "document") defineEventHandlers(proto, DOCUMENT_EVENTS);
+}
+
+export function defineEventHandlers(proto: object, types: readonly string[], forward = false): void {
+  for (const name of types) Object.defineProperty(proto, "on" + name, handlerDescriptor(name, forward));
 }

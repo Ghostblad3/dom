@@ -32,7 +32,7 @@ import {
   isDisplayNone,
   pointerEvents,
 } from "@ctrl/dom/internal";
-import { allPropertyNames, cssPropertyToIDLAttribute } from "../../src/css/properties.ts";
+import { allPropertyNames } from "../../src/css/properties.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -44,9 +44,11 @@ describe("named getters of a computed declaration — https://drafts.csswg.org/c
 
   /** Every key a CSSStyleDeclaration has for `property`: dashed, camel-cased and, for a `-webkit-` name, webkit-cased. */
   function spellings(property: string): string[] {
+    // Compute expected names independently of the accessor installer.
+    const camel = (name: string) => name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
     const keys = [property];
-    if (property.includes("-")) keys.push(cssPropertyToIDLAttribute(property, false));
-    if (property.startsWith("-")) keys.push(cssPropertyToIDLAttribute(property, true));
+    if (property.includes("-")) keys.push(camel(property));
+    if (property.startsWith("-")) keys.push(camel(property.slice(1)));
     return keys;
   }
 
@@ -284,6 +286,35 @@ describe("answers without a style record equal the full cascade's — https://dr
     expect(computedVisibility(full)).toBe("visible");
     expect(full.cache?.style).toBeDefined();
     expect(full.cache?.style).not.toBeNull();
+  });
+
+  test("display skips the viewport after the last sheet is removed and rechecks media when it returns", () => {
+    const win = createWindow();
+    onTestFinished(() => win.close());
+    const { document } = win;
+    const style = document.createElement("style");
+    style.textContent = "@media (min-width: 600px) { div { display: none } }";
+    const div = document.body!.appendChild(document.createElement("div"));
+    let width = 800;
+    let reads = 0;
+    Object.defineProperty(win, "innerWidth", {
+      configurable: true,
+      get() {
+        reads++;
+        return width;
+      },
+    });
+    document.head!.append(style);
+    expect(isDisplayNone(div[$impl])).toBe(true);
+    style.remove();
+    width = 400;
+    reads = 0;
+    expect(isDisplayNone(div[$impl])).toBe(false);
+    expect(reads).toBe(0);
+    document.head!.append(style);
+    expect(isDisplayNone(div[$impl])).toBe(false);
+    width = 800;
+    expect(isDisplayNone(div[$impl])).toBe(true);
   });
 
   test("a shadow sheet sends a fresh visibility read through the cascade and applies its rule inside the shadow tree", () => {

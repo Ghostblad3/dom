@@ -548,8 +548,9 @@ function sheetsHaveRules(rs: RootStyles): boolean {
 }
 
 /** Rule index for a tree (null if it has no applicable sheets). */
-export function ruleIndexFor(rs: RootStyles, doc: Document, styleVersion: number): RuleIndex | null {
+export function ruleIndexFor(rs: RootStyles, doc: Document, styleVersion?: number): RuleIndex | null {
   if (!rs.hasSheets()) return null;
+  styleVersion ??= currentStyleVersion(doc);
   let idx = rs.index;
   const quirks = doc[$mode] === "quirks";
   if (
@@ -573,7 +574,8 @@ export function ruleIndexFor(rs: RootStyles, doc: Document, styleVersion: number
 }
 
 /** The sheets that apply to a tree, in cascade order: owner sheets in tree order, then adopted ones. */
-function treeSheets(rs: RootStyles): CSSStyleSheet[] {
+function treeSheets(rs: RootStyles): readonly CSSStyleSheet[] {
+  if (rs.adopted.length === 0) return rs.owners;
   const sheets = rs.owners.slice();
   for (const s of rs.adopted) if (s instanceof CSSStyleSheet) sheets.push(s);
   return sheets;
@@ -2097,17 +2099,16 @@ function hasConnectedInlineStyle(doc: Document): boolean {
   return false;
 }
 
-/** Does any style sheet apply to this element's tree (or its shadow tree, for hosts)? */
-function sheetsApply(el: NodeImpl): boolean {
+/** Whether any tree in this document has sheets. */
+export function sheetsApplyTo(el: NodeImpl): boolean {
   const css = el.doc[$css] as DocCSS | null;
   if (css === null) return false;
-  if (css.main.hasSheets()) return true;
-  return css.shadows !== null && css.shadows.refs.size !== 0;
+  return (css.shadows !== null && css.shadows.refs.size !== 0) || css.main.hasSheets();
 }
 
 /** Fast path is valid: no sheets anywhere and no inline style on this element. */
 function plain(el: NodeImpl): boolean {
-  return (el.flags & F_HAS_STYLE_ATTR) === 0 && !sheetsApply(el);
+  return (el.flags & F_HAS_STYLE_ATTR) === 0 && !sheetsApplyTo(el);
 }
 
 /** Computed `position` (no record allocation for elements without author styles: the UA sheet sets none). */
@@ -2308,7 +2309,7 @@ function mainRuleIndex(el: NodeImpl): RuleIndex | null | undefined {
     idx.main.quirks === (el.doc[$mode] === "quirks")
   )
     return idx;
-  return ruleIndexFor(css.main, el.doc, currentStyleVersion(el.doc));
+  return ruleIndexFor(css.main, el.doc);
 }
 
 /** True when `el`'s inline style declares `prop` or `all`. */
@@ -2346,7 +2347,7 @@ export const BOX_POSITIONED = 2;
 
 /**
  * Own `display: none` and non-static `position` of `el` from one style record lookup
- * (offsetParent reads both for every ancestor). `sheets` is sheetsApplyTo(el.doc).
+ * (offsetParent reads both for every ancestor). `sheets` is sheetsApplyTo(el).
  */
 export function boxFacts(el: NodeImpl, sheets: boolean): number {
   if (!sheets && (el.flags & F_HAS_STYLE_ATTR) === 0) return uaDisplay(el) === "none" ? BOX_DISPLAY_NONE : 0;
@@ -2355,11 +2356,6 @@ export function boxFacts(el: NodeImpl, sheets: boolean): number {
     (computeDisplay(rec) === "none" ? BOX_DISPLAY_NONE : 0) |
     (computedValueOf(rec, "position") !== "static" ? BOX_POSITIONED : 0)
   );
-}
-
-/** Whether any style sheet applies in `el`'s document (see plain()). */
-export function sheetsApplyTo(el: NodeImpl): boolean {
-  return sheetsApply(el);
 }
 
 /** The element or an ancestor (flat-tree-ish: through shadow hosts) is display:none. */
@@ -2606,13 +2602,12 @@ const EMPTY_NAMES: string[] = [];
  * when the pseudo-element has no content. https://drafts.csswg.org/css-content-3/#content-property
  */
 export function pseudoContent(el: NodeImpl, pseudo: "::before" | "::after"): string {
-  const css = el.doc[$css] as DocCSS | null;
-  if (css === null || !sheetsApply(el)) return "";
+  if (!sheetsApplyTo(el)) return "";
   const kind = pseudoKind(pseudo);
   if (kind <= 0) return "";
   const rs = rootOf(el);
   if (rs === null) return "";
-  const idx = ruleIndexFor(rs, el.doc, currentStyleVersion(el.doc));
+  const idx = ruleIndexFor(rs, el.doc);
   if (idx === null || bucketsFor(idx, kind).size === 0) return "";
   const v = computedValueOf(recordFor(el, kind), "content");
   return contentText(el, v);

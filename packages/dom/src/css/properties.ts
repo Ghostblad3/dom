@@ -128,19 +128,12 @@ export function computedPropertyNames(): readonly string[] {
  * "-webkit-x" → "WebkitX" (with lowercase_first = false), "float" → also "cssFloat".
  */
 export function cssPropertyToIDLAttribute(property: string, lowercaseFirst: boolean): string {
-  if (lowercaseFirst && property.charCodeAt(0) === 0x2d) property = property.slice(1);
+  // Copy whole words when installing the style accessors at startup.
+  let start = lowercaseFirst && property.charCodeAt(0) === 0x2d ? 1 : 0;
   let out = "";
-  let upper = false;
-  for (let i = 0; i < property.length; i++) {
-    const c = property[i];
-    if (c === "-") {
-      upper = true;
-    } else if (upper) {
-      upper = false;
-      out += c.toUpperCase();
-    } else {
-      out += c;
-    }
+  for (let dash = property.indexOf("-", start); dash !== -1; dash = property.indexOf("-", start)) {
+    out += property.slice(start, dash) + property.charAt(dash + 1).toUpperCase();
+    start = dash + 2;
   }
-  return out;
+  return out + property.slice(start);
 }

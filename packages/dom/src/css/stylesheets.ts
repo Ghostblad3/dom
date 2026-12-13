@@ -63,7 +63,7 @@ export class RootStyles {
   }
 
   hasSheets(): boolean {
-    return this.owners.length !== 0 || this.adopted.length !== 0;
+    return this.owners.length + this.adopted.length !== 0;
   }
 }
 
