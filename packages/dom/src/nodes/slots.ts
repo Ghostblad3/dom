@@ -18,7 +18,7 @@ import { attr } from "./attributes.ts";
 import { nextInTree, treeRoot } from "./traverse.ts";
 import { T } from "./tags.ts";
 import { signalSlotChange } from "../observers/queue.ts";
-import { $host, $impl, $shadowRoot, $shadowSeen } from "../keys.ts";
+import { $impl, $shadowRoot, $shadowSeen } from "../keys.ts";
 
 /** A shadow root was attached to an element of `doc`: slot bookkeeping is on for it from now on. */
 export function _shadowRootAttached(doc: Document): void {
@@ -96,7 +96,7 @@ export function findSlottables(slot: NodeImpl): NodeImpl[] {
   const root = treeRoot(slot);
   if ((root.flags & F_SHADOW_ROOT) === 0) return result;
   const shadow = root.node as ShadowRoot;
-  const host = shadow[$host]![$impl];
+  const host = root.fragmentHost!;
   if (shadow.slotAssignment === "manual") {
     const manual = manuallyAssignedOf.get(slot);
     if (manual !== undefined) {

@@ -122,6 +122,21 @@ describe("replace — https://dom.spec.whatwg.org/#concept-node-replace", () => 
 });
 
 describe("markup and CSSOM View stubs", () => {
+  test("only shadow hosts participate in composed root walks, including after adoption", () => {
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "closed" });
+    const template = root.appendChild(document.createElement("template") as HTMLTemplateElement);
+    template.innerHTML = "<b>x</b>";
+    const other = createWindow().document;
+    other.body!.appendChild(host);
+    expect(root.host).toBe(host);
+    expect(template.getRootNode({ composed: true })).toBe(other);
+    expect(template.content.firstChild!.getRootNode({ composed: true })).toBe(template.content);
+    expect(() => template.content.appendChild(host)).toThrow(
+      expect.objectContaining({ name: "HierarchyRequestError" }),
+    );
+  });
+
   test("innerHTML on a template replaces its content's children (https://html.spec.whatwg.org/#dom-element-innerhtml)", () => {
     const template = document.createElement("template") as HTMLTemplateElement;
     const content = template.content;

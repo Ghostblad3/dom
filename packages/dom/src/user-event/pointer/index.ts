@@ -95,17 +95,22 @@ async function pointerAction(instance: Instance, action: PointerAction) {
     action.node ?? (hasCaret ? undefined : previousPosition?.caret?.node)
   const caretOffset =
     action.offset ?? (hasCaret ? undefined : previousPosition?.caret?.offset)
-  const position = new PointerLocation(
-    {
-      target: action.target ?? getPrevTarget(instance, previousPosition),
-      coords: action.coords ?? previousPosition?.coords,
-      caret:
-        caretNode !== undefined || caretOffset !== undefined
-          ? {node: caretNode, offset: caretOffset}
-          : undefined,
-    },
-    previousPosition,
-  )
+  const target = action.target ?? getPrevTarget(instance, previousPosition)
+  const coords = action.coords ?? previousPosition?.coords
+  const caret =
+    caretNode !== undefined || caretOffset !== undefined
+      ? {node: caretNode, offset: caretOffset}
+      : undefined
+  // A press usually follows a move to the same target. Reuse its weak
+  // location only when the action neither sets nor clears a caret.
+  const position =
+    !caret &&
+    previousPosition &&
+    !previousPosition.caret &&
+    previousPosition.target === target &&
+    previousPosition.coords === coords
+      ? previousPosition
+      : new PointerLocation({target, coords, caret}, previousPosition)
 
   if ('keyDef' in action) {
     if (instance.system.pointer.isKeyPressed(action.keyDef)) {

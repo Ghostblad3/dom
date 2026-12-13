@@ -78,17 +78,16 @@ export class AttrRecord {
   }
 }
 
-// Every unprefixed HTML, SVG and MathML node can use the same pair for its namespace.
-// Keep user-supplied namespaces and prefixes on the node that owns them.
-interface Namespace {
-  readonly ns: string | null;
-  readonly prefix: string | null;
+// Fragments have no namespace. Store their host in the same slot so tree walks
+// can stay on internal nodes without adding a field to every NodeImpl.
+function nodeMetadata(ns: string | null, prefix: string | null = null, host: NodeImpl | null = null) {
+  return Object.freeze({ ns, prefix, host });
 }
 
-const noNamespace: Namespace = Object.freeze({ ns: null, prefix: null });
-const htmlNamespace: Namespace = Object.freeze({ ns: HTML_NS, prefix: null });
-const svgNamespace: Namespace = Object.freeze({ ns: SVG_NS, prefix: null });
-const mathNamespace: Namespace = Object.freeze({ ns: MATHML_NS, prefix: null });
+const noNamespace = nodeMetadata(null);
+const htmlNamespace = nodeMetadata(HTML_NS);
+const svgNamespace = nodeMetadata(SVG_NS);
+const mathNamespace = nodeMetadata(MATHML_NS);
 
 /**
  * The internal, monomorphic record behind every DOM node.
@@ -127,7 +126,7 @@ export class NodeImpl {
   declare tag: number;
   /** Element local name (lowercase for HTML) / doctype name / PI target / attr local name; "" otherwise. */
   declare name: string;
-  declare private namespace: Namespace;
+  declare private metadata: ReturnType<typeof nodeMetadata>;
   /** Element attribute list, null until the first attribute is set. */
   declare attrs: AttrRecord[] | null;
   /** Only elements mirror an id. Character data, attributes and doctypes use this slot for data. */
@@ -153,7 +152,7 @@ export class NodeImpl {
     this.flags = 0;
     this.tag = 0;
     this.name = "";
-    this.namespace = noNamespace;
+    this.metadata = noNamespace;
     this.attrs = null;
     this.idOrData = "";
     this.classes = null;
@@ -161,19 +160,27 @@ export class NodeImpl {
   }
 
   setNamespace(ns: string | null, prefix: string | null): void {
-    if (prefix !== null) this.namespace = { ns, prefix };
-    else if (ns === HTML_NS) this.namespace = htmlNamespace;
-    else if (ns === SVG_NS) this.namespace = svgNamespace;
-    else if (ns === null) this.namespace = noNamespace;
-    else if (ns === MATHML_NS) this.namespace = mathNamespace;
-    else this.namespace = { ns, prefix };
+    if (prefix !== null) this.metadata = nodeMetadata(ns, prefix);
+    else if (ns === HTML_NS) this.metadata = htmlNamespace;
+    else if (ns === SVG_NS) this.metadata = svgNamespace;
+    else if (ns === null) this.metadata = noNamespace;
+    else if (ns === MATHML_NS) this.metadata = mathNamespace;
+    else this.metadata = nodeMetadata(ns, prefix);
+  }
+
+  /** Host of a shadow root or template contents. https://dom.spec.whatwg.org/#concept-documentfragment-host */
+  get fragmentHost(): NodeImpl | null {
+    return this.metadata.host;
+  }
+  set fragmentHost(host: NodeImpl) {
+    this.metadata = nodeMetadata(null, null, host);
   }
 
   get ns(): string | null {
-    return this.namespace.ns;
+    return this.metadata.ns;
   }
   get prefix(): string | null {
-    return this.namespace.prefix;
+    return this.metadata.prefix;
   }
   get id(): string {
     return this.type === ELEMENT_NODE ? this.idOrData : "";

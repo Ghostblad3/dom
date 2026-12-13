@@ -15,33 +15,20 @@ import {
 
 export type {pointerKey, PointerPosition} from './shared.ts'
 
-// Ours: a module-level class (upstream defines it inline, a new class per instance).
-class DeviceRegistry {
-  private registry: {[k in string]?: Device} = {}
-
-  get(k: string) {
-    return (this.registry[k] ??= new Device())
-  }
-}
-
-// Ours: a module-level class (upstream defines it inline, a new class per instance).
 class PointerRegistry {
-  private registry: Record<string, Pointer> = {}
+  private registry: Record<string, Pointer> = Object.create(null)
   private nextId = 1
 
   new(pointerName: string, pointerType: string, buttons: Buttons) {
-    const isPrimary =
-      pointerType !== 'touch' ||
-      !Object.values(this.registry).some(
-        p => p.pointerType === 'touch' && !p.isCancelled,
-      )
-
-    if (!isPrimary) {
-      Object.values(this.registry).forEach(p => {
-        if (p.pointerType === pointerType && !p.isCancelled) {
-          p.isMultitouch = true
+    let isPrimary = true
+    if (pointerType === 'touch') {
+      for (const name in this.registry) {
+        const other = this.registry[name]
+        if (other.pointerType === 'touch' && !other.isCancelled) {
+          other.isMultitouch = true
+          isPrimary = false
         }
-      })
+      }
     }
 
     this.registry[pointerName] = new Pointer(
@@ -57,16 +44,17 @@ class PointerRegistry {
   }
 
   get(pointerName: string) {
-    if (!this.has(pointerName)) {
+    const pointer = this.registry[pointerName]
+    if (!pointer) {
       throw new Error(
         `Trying to access pointer "${pointerName}" which does not exist.`,
       )
     }
-    return this.registry[pointerName]
+    return pointer
   }
 
-  has(pointerName: string) {
-    return pointerName in this.registry
+  position(pointerName: string) {
+    return this.registry[pointerName]?.position
   }
 }
 
@@ -82,12 +70,13 @@ export class PointerHost {
   private readonly mouse
   private readonly buttons
 
-  private readonly devices = new DeviceRegistry()
+  private readonly devices: Partial<Record<pointerKey['pointerType'], Device>> =
+    {}
 
   private readonly pointers = new PointerRegistry()
 
   isKeyPressed(keyDef: pointerKey) {
-    return this.devices.get(keyDef.pointerType).isPressed(keyDef)
+    return this.devices[keyDef.pointerType]?.isPressed(keyDef) ?? false
   }
 
   async press(
@@ -95,7 +84,8 @@ export class PointerHost {
     keyDef: pointerKey,
     position: PointerPosition,
   ) {
-    this.devices.get(keyDef.pointerType).addPressed(keyDef)
+    const device = (this.devices[keyDef.pointerType] ??= new Device())
+    device.addPressed(keyDef)
 
     this.buttons.down(keyDef)
 
@@ -105,12 +95,7 @@ export class PointerHost {
         ? this.pointers.new(pointerName, keyDef.pointerType, this.buttons)
         : this.pointers.get(pointerName)
 
-    // TODO: deprecate the following implicit setting of position
-    const location = PointerLocation.from(position)
-    pointer.position = location
-    if (pointer.pointerType !== 'touch') {
-      this.mouse.position = location
-    }
+    this.setPosition(pointer, position)
 
     if (pointer.pointerType === 'touch') {
       pointer.init(instance)
@@ -154,8 +139,8 @@ export class PointerHost {
     keyDef: pointerKey,
     position: PointerPosition,
   ) {
-    const device = this.devices.get(keyDef.pointerType)
-    device.removePressed(keyDef)
+    const device = this.devices[keyDef.pointerType]
+    device?.removePressed(keyDef)
 
     this.buttons.up(keyDef)
 
@@ -163,14 +148,9 @@ export class PointerHost {
 
     const isPrevented = pointer.isPrevented
 
-    // TODO: deprecate the following implicit setting of position
-    const location = PointerLocation.from(position)
-    pointer.position = location
-    if (pointer.pointerType !== 'touch') {
-      this.mouse.position = location
-    }
+    const location = this.setPosition(pointer, position)
 
-    if (device.countPressed === 0) {
+    if (!device?.countPressed) {
       pointer.up(instance, keyDef.button)
     }
 
@@ -179,25 +159,32 @@ export class PointerHost {
     }
 
     if (pointer.pointerType === 'touch' && !pointer.isMultitouch) {
-      const mousemove = this.mouse.move(instance, location, isPrevented)
-      if (mousemove !== undefined) {
-        this.mouse.dispatchLeave(instance, mousemove)
-        this.mouse.dispatchEnter(instance, mousemove)
-        this.mouse.dispatchMove(instance, mousemove)
-      }
-
+      this.moveMouse(instance, location, isPrevented)
       this.mouse.down(instance, keyDef, isPrevented)
     }
     if (!pointer.isMultitouch) {
-      const mousemove = this.mouse.move(instance, location, isPrevented)
-      if (mousemove !== undefined) {
-        this.mouse.dispatchLeave(instance, mousemove)
-        this.mouse.dispatchEnter(instance, mousemove)
-        this.mouse.dispatchMove(instance, mousemove)
-      }
-
+      this.moveMouse(instance, location, isPrevented)
       this.mouse.up(instance, keyDef, isPrevented)
     }
+  }
+
+  private setPosition(pointer: Pointer, position: PointerPosition) {
+    const location = PointerLocation.from(position)
+    pointer.position = location
+    if (pointer.pointerType !== 'touch') this.mouse.position = location
+    return location
+  }
+
+  private moveMouse(
+    instance: Instance,
+    location: PointerLocation,
+    isPrevented: boolean,
+  ) {
+    const plan = this.mouse.move(instance, location, isPrevented)
+    if (!plan) return
+    this.mouse.dispatchLeave(instance, plan)
+    this.mouse.dispatchEnter(instance, plan)
+    this.mouse.dispatchMove(instance, plan)
   }
 
   getPointerName(keyDef: pointerKey) {
@@ -205,9 +192,7 @@ export class PointerHost {
   }
 
   getPreviousPosition(pointerName: string) {
-    return this.pointers.has(pointerName)
-      ? this.pointers.get(pointerName).position
-      : undefined
+    return this.pointers.position(pointerName)
   }
 
   resetClickCount() {
@@ -219,7 +204,6 @@ export class PointerHost {
   }
 
   setMousePosition(position: PointerPosition) {
-    this.mouse.position = this.pointers.get('mouse').position =
-      PointerLocation.from(position)
+    this.setPosition(this.pointers.get('mouse'), position)
   }
 }

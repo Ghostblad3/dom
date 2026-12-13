@@ -141,9 +141,11 @@ export function isValidAttributeLocalName(name: string): boolean {
 }
 
 /** Flushes a lazily-deferred inline `style` attribute serialization before its value is read. */
-export function syncStyleAttribute(el: NodeImpl): void {
+export function syncStyleAttribute(el: NodeImpl, record?: AttrRecord): void {
   if ((el.flags & F_STYLE_DIRTY) === 0) return;
-  (el.node as Element)[$style]!._syncAttribute();
+  // A lookup can supply its match, avoiding a second scan for the inline style record.
+  if (record !== undefined && (record.localName !== "style" || record.ns !== null)) return;
+  (el.node as Element)[$style]!._syncAttribute(record);
 }
 
 /**
@@ -187,13 +189,11 @@ export function findAttributeByLocalNameRaw(el: NodeImpl, localName: string): At
 export function findAttributeByName(el: NodeImpl, qualifiedName: string, sync = true): AttrRecord | null {
   const attrs = el.attrs;
   if (attrs === null) return null;
-  if (sync && (el.flags & F_STYLE_DIRTY) !== 0 && qualifiedName === "style") syncStyleAttribute(el);
   for (let i = 0; i < attrs.length; i++) {
     const a = attrs[i];
-    // Hot loops read the record's fields directly: `rare === null` means no namespace/prefix,
-    // so the qualified name is the local name (AttrRecord's getters, without the calls).
-    const r = a.rare;
-    if ((r === null ? a.localName : r.name) === qualifiedName) return a;
+    if (a.name !== qualifiedName) continue;
+    if (sync) syncStyleAttribute(el, a);
+    return a;
   }
   return null;
 }
@@ -202,11 +202,13 @@ export function findAttributeByName(el: NodeImpl, qualifiedName: string, sync = 
 export function findAttributeByNamespace(el: NodeImpl, ns: string | null, localName: string): AttrRecord | null {
   const attrs = el.attrs;
   if (attrs === null) return null;
-  if ((el.flags & F_STYLE_DIRTY) !== 0 && ns === null && localName === "style") syncStyleAttribute(el);
   for (let i = 0; i < attrs.length; i++) {
     const a = attrs[i];
     const r = a.rare;
-    if (a.localName === localName && (r === null ? ns === null : r.ns === ns)) return a;
+    if (a.localName === localName && (r === null ? ns === null : r.ns === ns)) {
+      syncStyleAttribute(el, a);
+      return a;
+    }
   }
   return null;
 }
@@ -393,7 +395,7 @@ export function setAttribute(el: NodeImpl, qualifiedName: string, value: string)
   const html = (el.flags & F_HTML) !== 0;
   const name = html ? meta.lower : qualifiedName;
   const kind = html ? meta.lowerKind : meta.exactKind;
-  const existing = findAttributeByName(el, name);
+  const existing = findAttributeByName(el, name, false);
   if (existing === null) {
     appendNewAttribute(el, name, value, html ? meta.lowerFlag : meta.exactFlag, kind);
   } else if (existing.rare === null && canWriteDirectly(el, kind)) {
@@ -433,7 +435,7 @@ function appendNewAttribute(el: NodeImpl, name: string, value: string, flag: num
 export function changeAttribute(el: NodeImpl, a: AttrRecord, value: string): void {
   // `a` may have been reached without a lookup (an Attr node's value setter): its old value is
   // read here. Not `a.rare === null`: the style record has a `rare` once it has an Attr node.
-  if ((el.flags & F_STYLE_DIRTY) !== 0 && a.localName === "style") syncStyleAttribute(el);
+  syncStyleAttribute(el, a);
   const oldValue = a.value;
   a.value = value;
   handleAttributeChanges(el, a, oldValue, value);
@@ -505,7 +507,7 @@ export function appendAttribute(el: NodeImpl, a: AttrRecord): void {
 export function removeAttributeRecord(el: NodeImpl, a: AttrRecord): void {
   // As in changeAttribute: removeAttributeNode(attr) gets here without a lookup, and the detached
   // Attr keeps the record's value.
-  if ((el.flags & F_STYLE_DIRTY) !== 0 && a.localName === "style") syncStyleAttribute(el);
+  syncStyleAttribute(el, a);
   const attrs = el.attrs!;
   const n = attrs.length;
   const flag = prefixFlag(a.localName);
@@ -532,7 +534,7 @@ export function removeAttributeRecord(el: NodeImpl, a: AttrRecord): void {
 
 /** removeAttribute(qualifiedName) */
 export function removeAttribute(el: NodeImpl, qualifiedName: string): AttrRecord | null {
-  const a = lookupAttribute(el, qualifiedName, true);
+  const a = lookupAttribute(el, qualifiedName, false);
   if (a !== null) removeAttributeRecord(el, a);
   return a;
 }
@@ -543,8 +545,9 @@ export function removeAttribute(el: NodeImpl, qualifiedName: string): AttrRecord
  * value the same way).
  */
 export function findAttributeByLocalName(el: NodeImpl, localName: string): AttrRecord | null {
-  if ((el.flags & F_STYLE_DIRTY) !== 0 && localName === "style") syncStyleAttribute(el);
-  return findAttributeByLocalNameRaw(el, localName);
+  const a = findAttributeByLocalNameRaw(el, localName);
+  if (a !== null) syncStyleAttribute(el, a);
+  return a;
 }
 
 /**

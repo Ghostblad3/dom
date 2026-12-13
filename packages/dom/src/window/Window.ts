@@ -1107,10 +1107,9 @@ function preparePrototype(): void {
   prototypeReady = true;
   const proto = Window.prototype;
   ensureInterfaces(proto, { DOMStringList, AbortSignal });
-  const descriptors: PropertyDescriptorMap = {};
   for (const name of HOST_DELEGATES) {
     if (name in proto) continue;
-    descriptors[name] = {
+    Object.defineProperty(proto, name, {
       get(this: Window) {
         return (
           (this[$host] as unknown as Record<string, unknown>)[name] ?? (globalThis as Record<string, unknown>)[name]
@@ -1121,9 +1120,8 @@ function preparePrototype(): void {
       },
       enumerable: false,
       configurable: true,
-    };
+    });
   }
-  Object.defineProperties(proto, descriptors);
 }
 
 /** The interface objects every window exposes (name → class). */

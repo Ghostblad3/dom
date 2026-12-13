@@ -51,47 +51,7 @@ function isModifierLock(key: string): key is ModififierLockKey {
   return key.length > 1 && modifierLocks.includes(key as ModififierLockKey)
 }
 
-// Ours: a module-level class (upstream defines it inline, a new class per instance).
-class PressedKeys {
-  registry: {
-    [k in string]?: {
-      keyDef: keyboardKey
-      unpreventedDefault: boolean
-    }
-  } = Object.create(null)
-  add(code: string, keyDef: keyboardKey) {
-    this.registry[code] ??= {
-      keyDef,
-      unpreventedDefault: false,
-    }
-  }
-  has(code: string) {
-    return !!this.registry[code]
-  }
-  setUnprevented(code: string) {
-    const o = this.registry[code]
-    if (o) {
-      o.unpreventedDefault = true
-    }
-  }
-  isUnprevented(code: string) {
-    return !!this.registry[code]?.unpreventedDefault
-  }
-  delete(code: string) {
-    delete this.registry[code]
-  }
-  hasKey(key: string) {
-    for (const code in this.registry) {
-      if (this.registry[code]!.keyDef.key === key) return true
-    }
-    return false
-  }
-  keyDefs(): keyboardKey[] {
-    const defs: keyboardKey[] = []
-    for (const code in this.registry) defs.push(this.registry[code]!.keyDef)
-    return defs
-  }
-}
+type PressedKeys = Record<string, {keyDef: keyboardKey; unprevented: boolean}>
 
 export class KeyboardHost {
   readonly system: System
@@ -119,11 +79,20 @@ export class KeyboardHost {
   private readonly modifierLockStart: Record<string, boolean> = {}
 
   isKeyPressed(keyDef: keyboardKey) {
-    return this.pressed?.has(String(keyDef.code)) ?? false
+    return !!this.pressed?.[String(keyDef.code)]
   }
 
   getPressedKeys() {
-    return this.pressed?.keyDefs() ?? []
+    const defs: keyboardKey[] = []
+    for (const code in this.pressed) defs.push(this.pressed[code].keyDef)
+    return defs
+  }
+
+  private hasKey(key: string) {
+    for (const code in this.pressed) {
+      if (this.pressed[code].keyDef.key === key) return true
+    }
+    return false
   }
 
   /** Press a key */
@@ -138,8 +107,8 @@ export class KeyboardHost {
     const target = getActiveElementOrBody(instance.config.document)
     this.setKeydownTarget(target)
 
-    const pressed = (this.pressed ??= new PressedKeys())
-    pressed.add(code, keyDef)
+    const pressed = (this.pressed ??= Object.create(null) as PressedKeys)
+    pressed[code] ??= {keyDef, unprevented: false}
 
     if (isModifierKey(key)) {
       this.modifiers[key] = true
@@ -156,9 +125,7 @@ export class KeyboardHost {
       this.modifierLockStart[key] = true
     }
 
-    if (unprevented) {
-      pressed.setUnprevented(code)
-    }
+    if (unprevented && pressed[code]) pressed[code].unprevented = true
 
     if (unprevented && this.hasKeyPress(key)) {
       instance.dispatchUIEvent(
@@ -179,11 +146,10 @@ export class KeyboardHost {
     const key = String(keyDef.key)
     const code = String(keyDef.code)
 
-    const unprevented = this.pressed?.isUnprevented(code)
+    const entry = this.pressed?.[code]
+    delete this.pressed?.[code]
 
-    this.pressed?.delete(code)
-
-    if (isModifierKey(key) && !this.pressed?.hasKey(key)) {
+    if (isModifierKey(key) && !this.hasKey(key)) {
       this.modifiers[key] = false
     }
 
@@ -194,7 +160,7 @@ export class KeyboardHost {
         key,
         code,
       },
-      !unprevented,
+      !entry?.unprevented,
     )
 
     if (isModifierLock(key) && this.modifiers[key]) {

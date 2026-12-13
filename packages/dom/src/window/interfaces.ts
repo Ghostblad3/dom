@@ -81,17 +81,14 @@ export function ensureInterfaces(proto: object, fallbacks: InterfaceMap = {}): I
   for (const name of Object.keys(fallbacks)) {
     if (!(name in map)) map[name] = fallbacks[name];
   }
-  const descriptors: PropertyDescriptorMap = {};
+  // Install the interfaces before linking the holder into the prototype chain.
+  // Starting in dictionary mode avoids hundreds of one-use shape transitions.
+  const holder = Object.create(null);
   for (const name of Object.keys(map)) {
     if (Object.hasOwn(proto, name)) continue;
-    descriptors[name] = { value: map[name], writable: true, configurable: true, enumerable: false };
+    Object.defineProperty(holder, name, { value: map[name], writable: true, configurable: true });
   }
-  // Startup: defining ~300 properties on a prototype already in use costs ~1 ms (every addition
-  // to a prototype map invalidates prototype-chain validity cells); on a fresh object spliced
-  // into the chain right below `proto` it costs ~0.2 ms. Lookups through `window.X` see the
-  // same values; own members of `proto` still shadow them.
-  const holder = Object.create(Object.getPrototypeOf(proto));
-  Object.defineProperties(holder, descriptors);
+  Object.setPrototypeOf(holder, Object.getPrototypeOf(proto));
   Object.setPrototypeOf(proto, holder);
   interfaces = map;
   return map;

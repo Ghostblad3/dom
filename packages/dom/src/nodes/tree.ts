@@ -60,7 +60,6 @@ import {
   $externalFormNames,
   $focused,
   $formAttrSeen,
-  $host,
   $idScanSize,
   $ids,
   $impl,
@@ -92,16 +91,7 @@ function isHostIncludingInclusiveAncestor(a: NodeImpl, b: NodeImpl): boolean {
   let cur: NodeImpl | null = b;
   while (cur !== null) {
     if (cur === a) return true;
-    const parent: NodeImpl | null = cur.parent;
-    if (parent === null && cur.type === DOCUMENT_FRAGMENT_NODE) {
-      // Shadow roots and template contents link to their host via the wrapper.
-      const host: { [$impl]: NodeImpl } | null | undefined = (
-        cur.node as unknown as { [$host]?: { [$impl]: NodeImpl } | null }
-      )[$host];
-      cur = host ? host[$impl] : null;
-    } else {
-      cur = parent;
-    }
+    cur = cur.parent ?? cur.fragmentHost;
   }
   return false;
 }

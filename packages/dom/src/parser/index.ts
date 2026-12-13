@@ -65,7 +65,6 @@ import {
   $declarative,
   $disabledFieldsetSeen,
   $formAttrSeen,
-  $host,
   $impl,
   $isHTML,
   $mode,
@@ -445,9 +444,9 @@ export function parseDocument(html: string, doc: Document, options?: HTMLParseOp
 export function setHTMLUnsafe(target: NodeImpl, html: string): void {
   let context = target;
   if (target.type !== ELEMENT_NODE) {
-    const host = (target.node as unknown as { [$host]: Element | null })[$host];
+    const host = target.fragmentHost;
     if (host === null) throw new TypeError("setHTMLUnsafe: no context element");
-    context = host[$impl];
+    context = host;
   }
   const fragment = parseFragment(html, context, { allowDeclarativeShadowRoots: true });
   let dest = target;

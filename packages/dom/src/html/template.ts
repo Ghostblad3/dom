@@ -21,7 +21,7 @@ import { F_ADOPT_HOOK } from "../nodes/constants.ts";
 import { appendDetached } from "../nodes/tree.ts";
 import { bool, enumerated } from "./reflect.ts";
 import { defineHidden } from "../webidl-runtime.ts";
-import { $contentType, $host, $impl, $isHTML, $templateContentsOwner } from "../keys.ts";
+import { $contentType, $impl, $isHTML, $templateContentsOwner } from "../keys.ts";
 
 /** https://html.spec.whatwg.org/#appropriate-template-contents-owner-document */
 export function templateContentsOwner(doc: Document): Document {
@@ -51,7 +51,7 @@ export class HTMLTemplateElement extends HTMLElement {
     let c = rec[CONTENT];
     if (c === undefined) {
       c = new DocumentFragment(templateContentsOwner(this[$impl].doc));
-      c[$host] = this;
+      c[$impl].fragmentHost = this[$impl];
       Object.defineProperty(this, CONTENT, { value: c, writable: true });
     }
     return c;

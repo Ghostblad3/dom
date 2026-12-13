@@ -8,7 +8,7 @@ import {
   F_HAS_SHADOW,
   F_SHADOW_ROOT,
 } from "./constants.ts";
-import { $host, $impl, $shadowRoot } from "../keys.ts";
+import { $impl, $shadowRoot } from "../keys.ts";
 import type { NodeImpl } from "./NodeImpl.ts";
 
 // Allocation-free tree-order (preorder) iteration helpers over NodeImpl.
@@ -106,9 +106,9 @@ export function treeRoot(n: NodeImpl): NodeImpl {
 
 /** Host element impl of a ShadowRoot impl, or null. */
 export function shadowHostImpl(sr: NodeImpl): NodeImpl | null {
-  if ((sr.flags & F_SHADOW_ROOT) === 0) return null;
-  const host = (sr.node as unknown as { [$host]: { [$impl]: NodeImpl } | null })[$host];
-  return host === null ? null : host[$impl];
+  // Read the shared field even on plain roots so V8 sees this load before the first shadow tree.
+  const host = sr.fragmentHost;
+  return (sr.flags & F_SHADOW_ROOT) === 0 ? null : host;
 }
 
 /** Attached shadow root impl of an Element impl, or null. */

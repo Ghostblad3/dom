@@ -11,6 +11,7 @@
 // (`style[0]`) uses own data properties kept in sync with the declaration list (computed
 // declarations use prototype getters instead, see computed.ts).
 
+import type { AttrRecord } from "../nodes/NodeImpl.ts";
 import type { Element } from "../nodes/Element.ts";
 import { F_CE_CUSTOM, F_HAS_STYLE_ATTR, F_STYLE_DIRTY } from "../nodes/constants.ts";
 import {
@@ -105,12 +106,12 @@ export class CSSStyleDeclaration {
   }
 
   /** @internal Flush deferred inline style serialization into the owner's `style` AttrRecord. */
-  _syncAttribute(): void {
+  _syncAttribute(record?: AttrRecord): void {
     const owner = this[$owner];
     if (owner === null) return;
     const impl = owner[$impl];
     impl.flags &= ~F_STYLE_DIRTY;
-    const a = findAttributeByLocalNameRaw(impl, "style");
+    const a = record ?? findAttributeByLocalNameRaw(impl, "style");
     if (a !== null) a.value = this[$block].serialize();
   }
 
