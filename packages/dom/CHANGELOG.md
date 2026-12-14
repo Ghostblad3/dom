@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.3...@ctrl/dom@0.5.4) (2026-12-14)
+
+
+### Bug Fixes
+
+* **dom:** Align iframe, cookie and XML behavior with jsdom 31.3 ([#55](https://github.com/scttcper/dom/issues/55)) ([8e4c813](https://github.com/scttcper/dom/commit/8e4c813c6ba828ec5736955ab85f5a017f503175))
+
 ## [0.5.3](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.2...@ctrl/dom@0.5.3) (2026-12-13)
 
 

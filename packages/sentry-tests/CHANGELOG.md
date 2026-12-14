@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.16](https://github.com/scttcper/dom/compare/@ctrl/sentry-tests@0.1.15...@ctrl/sentry-tests@0.1.16) (2026-12-14)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ctrl/dom bumped to 0.5.4
+
 ## [0.1.15](https://github.com/scttcper/dom/compare/@ctrl/sentry-tests@0.1.14...@ctrl/sentry-tests@0.1.15) (2026-12-13)
 
 

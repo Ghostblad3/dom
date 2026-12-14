@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.4](https://github.com/scttcper/dom/compare/@ctrl/dom-jest-environment@0.5.3...@ctrl/dom-jest-environment@0.5.4) (2026-12-14)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @ctrl/dom bumped to 0.5.4
+  * peerDependencies
+    * @ctrl/dom bumped to 0.5.4
+
 ## [0.5.3](https://github.com/scttcper/dom/compare/@ctrl/dom-jest-environment@0.5.2...@ctrl/dom-jest-environment@0.5.3) (2026-12-13)
 
 
