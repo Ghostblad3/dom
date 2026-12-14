@@ -43,7 +43,7 @@ activation behavior, label activation), `pseudo-classes`, `reflection`.
 bodies, redirects, abort, timeout, network errors, `data:` URLs; asynchronous scenarios use
 `differentialAsync`, with both windows at the server's origin) and `msw` (MSW 3 and MSW 2
 mocking our XHR, and axios's XHR adapter). `test/surface/`: each compat profile's installed API
-surface against jsdom 26 and 30 (packages/dom/src/window/compat.ts).
+surface against jsdom 26 and the catalog version (packages/dom/src/window/compat.ts).
 
 ```bash
 pnpm vitest run --project compat                 # compare @ctrl/dom with the oracle

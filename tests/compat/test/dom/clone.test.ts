@@ -14,6 +14,16 @@ const CLONES: [string, (w: AnyWindow, node: AnyWindow) => AnyWindow][] = [
 ];
 
 describe("clone a node — https://dom.spec.whatwg.org/#concept-node-clone", () => {
+  differential("shallow and deep document clones keep the original base URL", (w) => {
+    const base = w.document.createElement("base");
+    base.href = "/original/";
+    w.document.head.append(base);
+    const shallow = w.document.cloneNode();
+    const deep = w.document.cloneNode(true);
+    base.href = "/changed/";
+    return [shallow.baseURI, deep.baseURI];
+  });
+
   for (const [method, clone] of CLONES) {
     differential(`${method} copies processing instruction data containing "?>" without validating it`, (w) => {
       const pi = w.document.createProcessingInstruction("target", "data");

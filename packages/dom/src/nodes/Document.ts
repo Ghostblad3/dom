@@ -44,6 +44,7 @@ import { Range } from "../traversal/Range.ts";
 import { TreeWalker, NodeIterator, type NodeFilterArg } from "../traversal/TreeWalker.ts";
 import { Selection } from "../traversal/Selection.ts";
 import { withNamedProperties, type HTMLCollection } from "../collections/HTMLCollection.ts";
+import { inheritsAboutBase } from "../window/origin.ts";
 import type { Window } from "../window/Window.ts";
 import type { Location } from "../window/Location.ts";
 import { T, tagId } from "./tags.ts";
@@ -729,7 +730,7 @@ function indexForMutation(doc: Document): ElementIndex | null {
 /** https://html.spec.whatwg.org/#fallback-base-url */
 function fallbackBaseURL(doc: Document): string {
   const url = doc[$url];
-  return doc[$aboutBase] !== null && (url === "about:blank" || url === "about:srcdoc") ? doc[$aboutBase] : url;
+  return doc[$aboutBase] !== null && inheritsAboutBase(url) ? doc[$aboutBase] : url;
 }
 
 /** https://html.spec.whatwg.org/#document-base-url */

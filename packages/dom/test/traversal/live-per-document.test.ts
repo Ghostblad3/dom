@@ -32,15 +32,20 @@ function iteratorAtA(w: AnyWindow) {
 }
 
 describe("NodeIterator pre-removing steps — https://dom.spec.whatwg.org/#nodeiterator-pre-removing-steps", () => {
-  // Not differential: jsdom keeps the iterator with the document that created it, so after the
-  // adoption it skips these steps and the reference stays on the removed node.
-  test("step 7 of remove still reaches an iterator whose root was adopted into another document", () => {
-    const w = makeCtrlDomWindow();
+  differential("step 7 of remove still reaches an iterator whose root was adopted into another document", (w) => {
     const { root, it } = iteratorAtA(w);
     const other = w.document.implementation.createHTMLDocument("other");
     other.body.appendChild(root);
     other.getElementById("a").remove();
-    expect([it.referenceNode.id, it.pointerBeforeReferenceNode, it.nextNode().id]).toEqual(["root", false, "b"]);
+    return [it.referenceNode.id, it.pointerBeforeReferenceNode, it.nextNode()?.id];
+  });
+
+  differential("removing the current node inside template content preserves traversal", (w) => {
+    const template = w.document.createElement("template");
+    template.innerHTML = "<p>a</p><p>b</p>";
+    const it = w.document.createNodeIterator(template.content, w.NodeFilter.SHOW_ELEMENT);
+    it.nextNode().remove();
+    return [it.referenceNode === template.content, it.nextNode()?.textContent];
   });
 
   differential("an iterator whose root stayed behind is not moved by an adoption elsewhere in its document", (w) => {

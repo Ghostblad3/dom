@@ -15,7 +15,8 @@ import { Event } from "../events/Event.ts";
 import type { Element } from "../nodes/Element.ts";
 import { attr } from "../nodes/attributes.ts";
 import type { Window } from "./Window.ts";
-import { $closed, $impl, $window } from "../keys.ts";
+import { detachedOrigins, windowOrigin } from "./origin.ts";
+import { $childWindows, $closed, $frameElement, $impl, $parentWindow, $window } from "../keys.ts";
 
 type NestedWindowFactory = (frameElement: Element, parent: Window, src: string | null, srcdoc: string | null) => Window;
 
@@ -52,7 +53,15 @@ export function frameConnected(frame: Element): void {
 /** https://html.spec.whatwg.org/#the-iframe-element:html-element-removing-steps */
 export function frameDisconnected(frame: Element): void {
   const window = contexts.get(frame);
-  if (window === undefined) return;
-  contexts.delete(frame);
+  if (window !== undefined) detachWindow(window);
+}
+
+/** Closing a window directly leaves its iframe connected until the frame is removed. */
+export function detachWindow(window: Window): void {
+  contexts.delete(window[$frameElement]!);
   window.close();
+  detachedOrigins.set(window, windowOrigin(window));
+  window[$parentWindow]![$childWindows]?.delete(window);
+  window[$parentWindow] = null;
+  window[$frameElement] = null;
 }

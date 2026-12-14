@@ -13,6 +13,7 @@
 
 import { ELEMENT_NODE, HTML_NS, XMLNS_NS, XML_NS } from "../nodes/constants.ts";
 import type { Document } from "../nodes/Document.ts";
+import { entityValue, matchedLength, matchNamedReference } from "./entities.ts";
 import { normalizeNewlines } from "./tokenizer.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import { createElementImpl } from "../nodes/create.ts";
@@ -27,6 +28,21 @@ import { $impl } from "../keys.ts";
 export const PARSERERROR_NS = "http://www.mozilla.org/newlayout/xml/parsererror.xml";
 
 class XMLParseError extends Error {}
+
+// https://html.spec.whatwg.org/#parsing-xhtml-documents
+const HTML_ENTITY_DOCTYPES = new Set([
+  "-//W3C//DTD XHTML 1.0 Strict//EN",
+  "-//W3C//DTD XHTML 1.0 Transitional//EN",
+  "-//W3C//DTD XHTML 1.0 Frameset//EN",
+  "-//W3C//DTD XHTML Basic 1.0//EN",
+  "-//W3C//DTD XHTML 1.1//EN",
+  "-//W3C//DTD XHTML 1.1 plus MathML 2.0//EN",
+  "-//W3C//DTD XHTML 1.1 plus MathML 2.0 plus SVG 1.1//EN",
+  "-//W3C//DTD MathML 2.0//EN",
+  "-//WAPFORUM//DTD XHTML Mobile 1.0//EN",
+  "-//WAPFORUM//DTD XHTML Mobile 1.1//EN",
+  "-//WAPFORUM//DTD XHTML Mobile 1.2//EN",
+]);
 
 const PREDEFINED: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 
@@ -86,6 +102,7 @@ class XMLParser {
   declare src: string;
   declare pos: number;
   declare doc: Document;
+  private htmlEntities = false;
   declare entities: Map<string, string>;
 
   constructor(src: string, doc: Document) {
@@ -158,12 +175,17 @@ class XMLParser {
       }
       return String.fromCodePoint(code);
     }
+    const start = this.pos;
     const name = this.name();
     this.expect(";");
-    const predefined = PREDEFINED[name];
-    if (predefined !== undefined) return predefined;
+    if (Object.hasOwn(PREDEFINED, name)) return PREDEFINED[name];
     const declared = this.entities.get(name);
     if (declared !== undefined) return declared;
+    if (this.htmlEntities) {
+      // XML requires a complete match including the semicolon.
+      const index = matchNamedReference(src, start);
+      if (index >= 0 && start + matchedLength() === this.pos) return entityValue(index);
+    }
     this.fail(`undefined entity "${name}"`);
   }
 
@@ -224,6 +246,7 @@ class XMLParser {
       this.pos += 6;
       this.skipWs();
       publicId = this.quoted();
+      this.htmlEntities = HTML_ENTITY_DOCTYPES.has(publicId);
       // https://www.w3.org/TR/xml/#NT-ExternalID: 'PUBLIC' S PubidLiteral S SystemLiteral — the
       // system literal is required in a doctype (only NOTATION declarations may omit it).
       if (!this.skipWs()) this.fail("expected whitespace and a system literal after the public identifier");

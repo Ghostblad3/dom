@@ -237,7 +237,7 @@ export const Image = function Image(this: unknown, width?: number, height?: numb
 } as unknown as { new (width?: number, height?: number): HTMLImageElement; prototype: HTMLImageElement };
 Image.prototype = HTMLImageElement.prototype;
 
-/** https://html.spec.whatwg.org/#htmliframeelement — no nested browsing context (contentWindow/contentDocument are null). */
+/** https://html.spec.whatwg.org/#htmliframeelement — nested browsing context while connected. */
 export class HTMLIFrameElement extends HTMLElement {
   constructor(doc?: Document, localName?: string, ns?: string | null, prefix?: string | null) {
     super(doc, localName, ns, prefix);

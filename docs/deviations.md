@@ -9,7 +9,7 @@ Suites written for jsdom feature-detect globals like `PointerEvent`, `matchMedia
 `compat` profile controls which APIs are exposed on the installed global:
 
 - `jsdom-26`: matches `jest-environment-jsdom` 30 (jsdom 26.1). Default for `@ctrl/dom-jest-environment`.
-- `jsdom`: matches Vitest's jsdom environment on the latest jsdom release (31.2 today). Default
+- `jsdom`: matches Vitest's jsdom environment on the jsdom version pinned in the workspace catalog. Default
   for `ctrlDom()` and `createWindow()`. It moves with jsdom releases: when jsdom adds an API, a
   later `@ctrl/dom` release exposes it here too. `"jsdom-30"`, its earlier name, still works.
 - `modern`: exposes everything `@ctrl/dom` implements.

@@ -62,7 +62,7 @@ export class CookieJar {
     const name = (eq === -1 ? "" : pair.slice(0, eq)).trim();
     const value = (eq === -1 ? pair : pair.slice(eq + 1)).trim();
     if (name === "" && value === "") return;
-    let path = defaultPath(url);
+    let pathAttr = "";
     let expires = Infinity;
     let maxAgeSeen = false;
     let secure = false;
@@ -94,7 +94,7 @@ export class CookieJar {
           break;
         }
         case "path":
-          path = val.startsWith("/") ? val : defaultPath(url);
+          pathAttr = val;
           break;
         case "secure":
           secure = true;
@@ -112,6 +112,11 @@ export class CookieJar {
     if (domainAttr !== "" && !domainMatches(host, domainAttr)) return;
     const hostOnly = domainAttr === "";
     const domain = hostOnly ? host : domainAttr;
+    // Cookie prefixes are case-insensitive. __Host- requires an explicit Path=/,
+    // even when the default path would also be the root.
+    if (/^__host-/i.test(name) && (!secure || !hostOnly || pathAttr !== "/")) return;
+    if (/^__secure-/i.test(name) && !secure) return;
+    const path = pathAttr.startsWith("/") ? pathAttr : defaultPath(url);
     // Step 11: an existing cookie with the same name, domain and path is replaced.
     const i = this[$cookies].findIndex((c) => c.name === name && c.domain === domain && c.path === path);
     if (expires <= now) {

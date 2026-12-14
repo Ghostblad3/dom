@@ -54,6 +54,19 @@ describe("document.cookie — https://html.spec.whatwg.org/#dom-document-cookie"
     set(w, "a=1; Secure", "b=2"),
   );
 
+  differential("cookie prefixes are checked regardless of case, without changing the stored name", (w) =>
+    set(
+      w,
+      "__sEcUrE-missing=1",
+      "__SeCuRe-valid=2; Secure",
+      "__HOST-insecure=3; Path=/",
+      "__Host-default=4; Secure",
+      "__hOsT-domain=5; Secure; Domain=localhost; Path=/",
+      "__Host-valid=6; Secure; Path=/",
+      "__Host-valid=7; Path=/; Max-Age=0",
+    ),
+  );
+
   differential("whitespace around names and values is trimmed; inner whitespace kept", (w) =>
     set(w, "  spaced name  =  a b  "),
   );

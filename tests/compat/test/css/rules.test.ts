@@ -1,7 +1,7 @@
 /**
  * Style sheet rules: @keyframes names, removing @namespace rules, the properties @page and
  * keyframe blocks accept, @page descriptor grammars, and MediaQueryList.media — differential
- * against jsdom (31.2).
+ * against jsdom.
  *
  * Specs:
  *   - CSS Animations 1, <keyframes-name>: https://drafts.csswg.org/css-animations-1/#typedef-keyframes-name
