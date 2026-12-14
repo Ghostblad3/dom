@@ -317,14 +317,6 @@ describe("normalize — https://dom.spec.whatwg.org/#dom-node-normalize", () => 
         bDetached: b.parentNode === null,
       };
     },
-    {
-      jsdomFix: {
-        fix: (o) => ({ ...o, start: ['#text("abcd")', 3] }),
-        spec: "https://dom.spec.whatwg.org/#dom-node-normalize",
-        reason:
-          "step 6.1 moves a range starting in a merged Text node to the survivor (offset + length); jsdom leaves it to the removal steps, ending at (p, 1)",
-      },
-    },
   );
 
   differential(
@@ -337,7 +329,9 @@ describe("normalize — https://dom.spec.whatwg.org/#dom-node-normalize", () => 
       onTestFinished(() => mo.disconnect());
       mo.observe(p, { childList: true, characterData: true, subtree: true });
       p.normalize();
-      return mo.takeRecords().map((r: AnyWindow) => [r.type, describeNode(r.target), r.removedNodes.length]);
+      const records = mo.takeRecords().map((r: AnyWindow) => [r.type, describeNode(r.target), r.removedNodes.length]);
+      p.normalize();
+      return { records, repeated: mo.takeRecords().length };
     },
   );
 });

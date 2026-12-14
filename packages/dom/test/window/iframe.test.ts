@@ -151,6 +151,13 @@ describe("about base URL — https://html.spec.whatwg.org/#concept-document-abou
     );
   });
 
+  test("frames parsed inside srcdoc inherit the container base during parsing", () => {
+    const outer = frame({ srcdoc: "<iframe></iframe>" });
+    window.document.body!.append(outer as never);
+    const inner = outer.contentDocument!.querySelector("iframe") as unknown as Frame;
+    expect(inner.contentDocument!.baseURI).toBe("http://localhost/app/");
+  });
+
   test("the about base URL is a snapshot taken at creation, not a live view of the container's base URL", () => {
     const base = window.document.createElement("base");
     base.setAttribute("href", "http://example.com/first/");

@@ -34,8 +34,8 @@ import { installEventHandlers } from "../events/handlers.ts";
 import { getCurrentEvent } from "../events/dispatch.ts";
 import { reportException } from "../events/report.ts";
 import "./document.ts";
-import { setNestedWindowFactory } from "./browsing-context.ts";
-import { windowOrigin } from "./origin.ts";
+import { detachWindow, setNestedWindowFactory } from "./browsing-context.ts";
+import { detachedOrigins, inheritsAboutBase, windowOrigin } from "./origin.ts";
 import { type TimerList, clearTimers, startTimer } from "./timers.ts";
 import { clockSkipping, userAgentTimers } from "./clock.ts";
 import { type CompatOption, type CompatProfile, compatExposes, resolveCompat } from "./compat.ts";
@@ -374,6 +374,9 @@ export class Window extends EventTarget {
       this[$frameElement] = nested.frameElement;
       this[$host] = nested.parent[$host];
       (nested.parent[$childWindows] ??= new Set()).add(this);
+      // https://html.spec.whatwg.org/#concept-document-about-base-url
+      // Snapshot before parsing srcdoc so frames inside it inherit the same base.
+      if (inheritsAboutBase(url.href)) doc[$aboutBase] = nested.parent.document.baseURI;
       if (nested.srcdoc !== null) {
         parseDocument(nested.srcdoc, doc);
       } else {
@@ -409,11 +412,13 @@ export class Window extends EventTarget {
     return this;
   }
   /** https://html.spec.whatwg.org/#dom-parent — a top-level traversable is its own parent. */
-  get parent(): Window {
+  get parent(): Window | null {
+    if (this[$closed] && detachedOrigins.has(this)) return null;
     const p = this[$parentWindow];
     return p === null ? this : (p[$globalObject] ?? p);
   }
-  get top(): Window {
+  get top(): Window | null {
+    if (this[$closed] && detachedOrigins.has(this)) return null;
     let w = this[$parentWindow];
     if (w === null) return this;
     while (w[$parentWindow] !== null) w = w[$parentWindow];
@@ -904,10 +909,9 @@ export class Window extends EventTarget {
     this[$mediaQueryLists] = null;
     this[$shed]?.leave();
     if (this[$childWindows] !== null) {
-      for (const child of this[$childWindows]) child.close();
+      for (const child of this[$childWindows]) detachWindow(child);
       this[$childWindows] = null;
     }
-    this[$parentWindow]?.[$childWindows]?.delete(this);
     // Custom element classes outlive windows: they stop reaching this one (html/custom-elements.ts).
     if (this[$customElements] !== null) windowHooks.closeCustomElementRegistry!(this[$customElements]);
     if (currentWindowOrNull() === this) setCurrentWindow(null);
@@ -1143,7 +1147,7 @@ function createNestedWindow(frameElement: Element, parent: Window, src: string |
   let url = "about:blank";
   if (srcdoc !== null) url = "about:srcdoc";
   else if (src !== null && src !== "") url = URL.parse(src, parent.document.baseURI)?.href ?? "about:blank";
-  const win = new Window(
+  return new Window(
     {
       url,
       width: parent[$innerWidth],
@@ -1154,10 +1158,5 @@ function createNestedWindow(frameElement: Element, parent: Window, src: string |
     },
     { parent, frameElement, srcdoc },
   );
-  // https://html.spec.whatwg.org/#concept-document-about-base-url: an about:blank or about:srcdoc
-  // document snapshots its creator's (the container document's) base URL when it is created
-  // (https://html.spec.whatwg.org/#create-a-new-child-navigable; srcdoc documents likewise).
-  if (url === "about:blank" || url === "about:srcdoc") win.document[$aboutBase] = parent.document.baseURI;
-  return win;
 }
 setNestedWindowFactory(createNestedWindow);

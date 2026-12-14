@@ -22,7 +22,7 @@ spec, `wai-aria-1.2` is `aria`), and links without a fragment are ignored. Secti
 
 | Spec | Implemented | Tested | WPT only | Untested |
 | --- | --: | --: | --: | --: |
-| [HTML Standard](#html-standard) | 803 | 621 | 53 | 129 |
+| [HTML Standard](#html-standard) | 805 | 623 | 53 | 129 |
 | [DOM Standard](#dom-standard) | 275 | 248 | 20 | 7 |
 | [CSS: cssom](#css-cssom) | 81 | 51 | 18 | 12 |
 | [CSS: geometry](#css-geometry) | 61 | 54 | 3 | 4 |
@@ -104,7 +104,7 @@ spec, `wai-aria-1.2` is `aria`), and links without a fragment are ignored. Secti
 | [W3C: webappsec-secure-contexts](#w3c-webappsec-secure-contexts) | 1 | 1 | 0 | 0 |
 | [W3C: webdriver](#w3c-webdriver) | 1 | 0 | 0 | 1 |
 | [WebSockets Standard](#websockets-standard) | 1 | 0 | 0 | 1 |
-| **All** | 1815 | 1260 | 114 | 441 |
+| **All** | 1817 | 1262 | 114 | 441 |
 
 ## Web-platform-tests fixtures
 
@@ -173,7 +173,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 
 ## HTML Standard
 
-<https://html.spec.whatwg.org/> — 803 sections implemented, 621 tested, 53 by WPT only, 129 untested.
+<https://html.spec.whatwg.org/> — 805 sections implemented, 623 tested, 53 by WPT only, 129 untested.
 
 | Section | Implemented in | Tests |
 | --- | --- | --- |
@@ -697,6 +697,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 | [locked-for-reset](https://html.spec.whatwg.org/#locked-for-reset) | `dom/html/forms/HTMLFormElement.ts` | `compat/forms/form-algorithms.test.ts` |
 | [look-up-a-custom-element-definition](https://html.spec.whatwg.org/#look-up-a-custom-element-definition) | `dom/html/custom-elements.ts` | `compat/html/custom-element-reactions.test.ts` |
 | [markup-declaration-open-state](https://html.spec.whatwg.org/#markup-declaration-open-state) | `dom/parser/tokenizer.ts`, `dom/parser/treebuilder.ts` | **untested** |
+| [matches-about:blank](https://html.spec.whatwg.org/#matches-about:blank) | `dom/window/origin.ts` | `compat/html/elements.test.ts` |
 | [merge-with-the-next-text-node](https://html.spec.whatwg.org/#merge-with-the-next-text-node) | `dom/html/HTMLElement.ts` | `dom/html/global-attributes-focus.test.ts` |
 | [multipart-form-data](https://html.spec.whatwg.org/#multipart-form-data) | `dom/window/xhr.ts` | **untested** |
 | [named-character-reference-state](https://html.spec.whatwg.org/#named-character-reference-state) | `dom/parser/entities.ts`, `dom/parser/tokenizer.ts` | **untested** |
@@ -743,6 +744,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 | [parsing-main-intemplate](https://html.spec.whatwg.org/#parsing-main-intemplate) | `dom/parser/treebuilder.ts` | **untested** |
 | [parsing-main-intr](https://html.spec.whatwg.org/#parsing-main-intr) | `dom/parser/treebuilder.ts` | WPT: `html/semantics/forms/the-form-element/form-elements-nameditem-02.html` |
 | [parsing-template-contents](https://html.spec.whatwg.org/#parsing-template-contents) | `dom/parser/treebuilder.ts` | **untested** |
+| [parsing-xhtml-documents](https://html.spec.whatwg.org/#parsing-xhtml-documents) | `dom/parser/xml.ts` | `compat/dom/xml.test.ts` |
 | [past-names-map](https://html.spec.whatwg.org/#past-names-map) | `dom/html/forms/HTMLFormElement.ts`, `dom/html/forms/past-names.ts` | `compat/forms/form-algorithms.test.ts` |
 | [placeholder-label-option](https://html.spec.whatwg.org/#placeholder-label-option) | `dom/html/forms/HTMLSelectElement.ts` | WPT: `html/semantics/forms/the-select-element/select-validity-option-descendants.html` |
 | [plaintext-state](https://html.spec.whatwg.org/#plaintext-state) | `dom/parser/tokenizer.ts` | **untested** |

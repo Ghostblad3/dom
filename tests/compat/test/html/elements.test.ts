@@ -310,6 +310,50 @@ describe("embedded content — https://html.spec.whatwg.org/#htmliframeelement",
     },
   );
 
+  differential("closing a top-level window preserves its self references", (w) => {
+    w.close();
+    return [w.parent === w, w.top === w, w.frameElement === null];
+  });
+
+  for (const closeFirst of [false, true]) {
+    const action = closeFirst ? "closing then removing" : "removing";
+    differential(`${action} an iframe disconnects its subtree and preserves each origin`, (w) => {
+      const frame = w.document.createElement("iframe");
+      w.document.body.append(frame);
+      const child = frame.contentWindow;
+      const nested = child.document.createElement("iframe");
+      child.document.body.append(nested);
+      const grandchild = nested.contentWindow;
+      if (closeFirst) child.close();
+      const connected = [child.parent === w, child.top === w, child.frameElement === frame];
+      frame.remove();
+      return {
+        connected,
+        detached: [frame.contentDocument === null, frame.contentWindow === null, nested.contentWindow === null],
+        windows: [child, grandchild].map((win) => ({
+          parent: win.parent === null,
+          top: win.top === null,
+          frame: win.frameElement === null,
+          origin: win.origin,
+        })),
+      };
+    });
+  }
+
+  // https://html.spec.whatwg.org/#matches-about:blank
+  for (const src of ["about:blank", "about:blank?query#fragment", "about:blank#fragment"]) {
+    differential(`${src} inherits the parent origin and snapshots the base URL at insertion`, (w) => {
+      const base = w.document.createElement("base");
+      base.href = "https://example.org/initial/";
+      w.document.head.append(base);
+      const frame = w.document.createElement("iframe");
+      frame.src = src;
+      w.document.body.append(frame);
+      base.href = "https://example.org/changed/";
+      return [frame.contentWindow.origin, frame.contentDocument.baseURI];
+    });
+  }
+
   differential(
     "object: no nested document, listed and form-associated (https://html.spec.whatwg.org/#htmlobjectelement)",
     (w) => {

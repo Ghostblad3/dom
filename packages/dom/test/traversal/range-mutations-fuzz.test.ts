@@ -47,6 +47,16 @@ function ops(seed: number, count: number, kinds = TREE_OPS): Op[] {
   return out;
 }
 
+// jsdom drops empty Text siblings before relocating their range boundaries.
+// Cover that case separately below, without excluding unrelated empty nodes.
+function hasEmptyMerge(root: Node): boolean {
+  for (let n = root.firstChild; n; n = n.nextSibling) {
+    if (n.nodeType === 3 && n.nodeValue === "" && n.previousSibling?.nodeType === 3) return true;
+    if (n.firstChild && hasEmptyMerge(n)) return true;
+  }
+  return false;
+}
+
 /** Runs `ops` and returns one line per step: every range and the selection, with stable node IDs. */
 function replay(win: any, steps: Op[]): string[] {
   const d = win.document;
@@ -136,9 +146,8 @@ function replay(win: any, steps: Op[]): string[] {
           break;
         }
         case 8:
-          // Not normalize(): jsdom's only moves ranges that reference the merged node itself
-          // (it skips steps 6.3-6.4); see the normalize test below.
           if (x.nodeType === 3) x.insertData(Math.min(c, x.data.length), "ins");
+          else if (!hasEmptyMerge(x)) x.normalize();
           break;
         case 9:
           if (x.nodeType === 1) {
@@ -282,6 +291,18 @@ describe("remove steps 4-7 after the boundary's subtree was inserted — https:/
 });
 
 describe("normalize() — https://dom.spec.whatwg.org/#dom-node-normalize", () => {
+  test("step 6: a boundary before an empty trailing Text node moves to the survivor", () => {
+    const w = createWindow();
+    onTestFinished(() => w.close());
+    const p = w.document.createElement("p");
+    p.append("ab", "");
+    const range = w.document.createRange();
+    range.setStart(p, 1);
+    p.normalize();
+    expect(range.startContainer).toBe(p.firstChild);
+    expect(range.startOffset).toBe(2);
+  });
+
   test("step 6: ranges in or between the merged Text nodes move into the first one", () => {
     const w = createWindow();
     const d = w.document;

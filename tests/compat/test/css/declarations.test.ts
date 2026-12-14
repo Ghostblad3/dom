@@ -1,6 +1,6 @@
 /**
  * CSS declaration blocks: shorthands, the `all` shorthand, logical property groups and computed
- * declarations — differential against jsdom (31.2), which follows the CSSOM algorithms here.
+ * declarations — differential against jsdom, which follows the CSSOM algorithms here.
  *
  * Specs:
  *   - CSSOM, serialize a CSS declaration block: https://drafts.csswg.org/cssom/#serialize-a-css-declaration-block
