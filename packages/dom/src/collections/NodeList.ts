@@ -19,7 +19,7 @@
 //
 // 2. SUBCLASSES (html agent: `labels`, RadioNodeList) are lazy: they override `_snapshot()`
 //    (returning the current members, typically version-stamped with `Document._version`) and
-//    get accessor properties `0..n` on their own prototype (collections/indexed.ts), so they
+//    get accessor properties `0..n` on a shared prototype (collections/indexed.ts), so they
 //    never mix with own index properties.
 //
 // Iteration: `entries` and `keys` are the Array.prototype functions, as WebIDL specifies
@@ -52,6 +52,15 @@ function lazyItem(self: object, i: number): unknown {
   return i < items.length ? items[i] : undefined;
 }
 
+/** Install indexed access before a lazy NodeList subclass is instantiated. */
+export function nodeListIndices(proto: object): IndexGetterTable {
+  // The form collections inherit ComputedNodeList's getters. Adding another set
+  // on each subclass after its first construction slows unrelated arrays on Bun.
+  const table = lazyTables.get(Object.getPrototypeOf(proto)) ?? indexGetterTable(proto, lazyItem, 64);
+  lazyTables.set(proto, table);
+  return table;
+}
+
 export class NodeList {
   /** Parent whose children this live list reflects, or null for a static / lazy list. */
   #parent: NodeImpl | null;
@@ -72,9 +81,7 @@ export class NodeList {
     this.#length = 0;
     const lazy = new.target !== NodeList;
     this.#lazy = lazy;
-    if (lazy && !lazyTables.has(new.target.prototype)) {
-      lazyTables.set(new.target.prototype, indexGetterTable(new.target.prototype, lazyItem, 64));
-    }
+    if (lazy && !lazyTables.has(new.target.prototype)) nodeListIndices(new.target.prototype);
   }
 
   /** @internal A static NodeList over `items` (the array is not retained). */

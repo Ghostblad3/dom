@@ -11,7 +11,7 @@
 import { isAsciiWhitespace } from "../ascii.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import { attr, classTokens, removeAttribute, setAttribute, splitOnAsciiWhitespace } from "../nodes/attributes.ts";
-import { ensureIndexGetters, indexGetterTable, type IndexGetterTable } from "./indexed.ts";
+import { ensureIndexGetters, lazyIndexGetterTable } from "./indexed.ts";
 import { defineCollectionIterator } from "./iterator.ts";
 
 const EMPTY: string[] = [];
@@ -50,8 +50,6 @@ function validateToken(token: string): void {
   }
 }
 
-let table: IndexGetterTable | null = null;
-
 export class DOMTokenList {
   #el: NodeImpl;
   #attr: string;
@@ -67,9 +65,7 @@ export class DOMTokenList {
     this.#supported = supportedTokens;
     this.#source = null;
     this.#tokens = EMPTY;
-    if (table === null) {
-      table = indexGetterTable(DOMTokenList.prototype, (self, i) => (self as DOMTokenList).item(i) ?? undefined, 16);
-    }
+    ensureIndexGetters(table, 16);
   }
 
   /** https://dom.spec.whatwg.org/#concept-dtl-tokens */
@@ -100,7 +96,7 @@ export class DOMTokenList {
 
   get length(): number {
     const n = this.#set().length;
-    if (n > table!.count) ensureIndexGetters(table!, n);
+    if (n > table.count) ensureIndexGetters(table, n);
     return n;
   }
 
@@ -212,5 +208,7 @@ export class DOMTokenList {
   declare values: () => ArrayIterator<string>;
   declare [Symbol.iterator]: () => ArrayIterator<string>;
 }
+
+const table = lazyIndexGetterTable(DOMTokenList.prototype, (self, i) => (self as DOMTokenList).item(i) ?? undefined);
 
 defineCollectionIterator(DOMTokenList, Array.prototype.values, true);

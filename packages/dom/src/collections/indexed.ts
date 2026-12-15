@@ -33,6 +33,15 @@ export interface IndexGetterTable {
   item: (self: object, index: number) => unknown;
 }
 
+/**
+ * Bun slows indexed operations across the realm when the first numeric accessor
+ * is added to an object already used as a prototype. Install index zero before
+ * the first instance, then grow the rest on demand. See bench/README.md.
+ */
+export function lazyIndexGetterTable(proto: object, item: IndexGetterTable["item"]): IndexGetterTable {
+  return indexGetterTable(proto, item, process.versions.bun ? 1 : 0);
+}
+
 export function indexGetterTable(
   proto: object,
   item: (self: object, index: number) => unknown,

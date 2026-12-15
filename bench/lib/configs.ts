@@ -12,6 +12,8 @@
 // Nothing here statically imports a DOM or testing library: a worker must install the DOM
 // globals before React / testing-library modules evaluate, and startup workloads time imports.
 
+import { createRequire } from "node:module";
+
 /**
  * The host's clock. The ctrl-dom environment replaces `globalThis.performance` with its virtual
  * clock's (time skipping), whose now() includes skipped idle time: a workload that waits on timers
@@ -69,7 +71,7 @@ export interface StartupTimings {
 }
 
 /** Module specifier of the DOM implementation itself (for import timing). */
-export function domSpecifier(c: ConfigName): string {
+function domSpecifier(c: ConfigName): string {
   if (c === "jsdom") return "jsdom";
   if (c === "happy-dom") return "happy-dom";
   // The bundle the environment's setup() imports, by its own relative specifier. The `@ctrl/dom`
@@ -77,10 +79,25 @@ export function domSpecifier(c: ConfigName): string {
   return new URL("../dom/index.js", import.meta.resolve("@ctrl/dom/vitest-environment")).href;
 }
 
+/** Include loading jsdom's own undici dependency in its timed import. */
+export function importDom(c: ConfigName): Promise<any> {
+  if (c === "jsdom" && process.versions.bun) {
+    // Bun intercepts require("undici") with a builtin missing interceptors.decompress.
+    // Resolve the installed package relative to jsdom in this single-config worker.
+    const require = createRequire(import.meta.resolve("jsdom"));
+    if (require.resolve("undici") === "undici" && !require("undici").interceptors?.decompress) {
+      const entry = require.resolve("undici/index.js");
+      require(entry);
+      require.cache.undici = require.cache[entry];
+    }
+  }
+  return import(domSpecifier(c));
+}
+
 let vitestRuntime: any = null;
 
 /** Import by runtime string: these packages are mid-construction, so no static type resolution. */
-export function dynamicImport(specifier: string): Promise<any> {
+function dynamicImport(specifier: string): Promise<any> {
   return import(specifier);
 }
 
@@ -93,12 +110,12 @@ export async function prepare(c: ConfigName): Promise<void> {
 }
 
 /**
- * Import the DOM library, create its window and install globals exactly as the corresponding
- * Vitest environment does. Returns phase timings. Call `prepare()` first.
+ * Import the DOM library and time setup via its Vitest environment or the Bun preload.
+ * Call `prepare()` first.
  */
 export async function installDom(c: ConfigName): Promise<StartupTimings> {
   const t0 = hostNow();
-  await import(domSpecifier(c));
+  await importDom(c);
   const t1 = hostNow();
   let setupPath: string;
   if (!isCtrlDom(c)) {
@@ -113,6 +130,10 @@ export async function installDom(c: ConfigName): Promise<StartupTimings> {
 }
 
 async function installCtrlDom(): Promise<string> {
+  if (process.versions.bun) {
+    await import("@ctrl/dom/register");
+    return "@ctrl/dom/register";
+  }
   const env = (await dynamicImport("@ctrl/dom/vitest-environment")).default;
   await env.setup(globalThis, {});
   return "@ctrl/dom/vitest-environment";
