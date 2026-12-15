@@ -21,6 +21,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { median } from "./lib/runner.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BASELINE = join(here, "baseline.json");
@@ -57,6 +58,7 @@ const SUITES: Record<string, { preset: string; title: string; scope: string }> =
     title: "React Hook Form",
     scope: "`Web` project, Jest",
   },
+  carbon: { preset: "all", title: "Carbon Components Svelte", scope: "Svelte 5 DOM tests, Bun" },
   "react-router": {
     preset: "all",
     title: "React Router",
@@ -148,8 +150,10 @@ function readRun(suite: string, mode: string): Run | null {
     }
   }
   counts.failing.sort();
-  if (typeof summary.wallMs === "number") counts.wallMs = summary.wallMs;
-  if (typeof summary.peakRssBytes === "number") counts.peakRssBytes = summary.peakRssBytes;
+  if (typeof summary.wallMs === "number")
+    counts.wallMs = summary.wallSamples?.length ? median(summary.wallSamples) : summary.wallMs;
+  if (typeof summary.peakRssBytes === "number")
+    counts.peakRssBytes = summary.rssSamples?.length ? median(summary.rssSamples) : summary.peakRssBytes;
   if (mode === "jsdom" && typeof summary.versions?.jsdom === "string") counts.jsdomVersion = summary.versions.jsdom;
   return { preset: summary.preset ?? "?", commit: summary.commit ?? "?", counts, startTime: report.startTime };
 }
@@ -196,7 +200,7 @@ if (flags.readme) {
     };
     if (!SPEED_TABLE_SKIPS.has(suite))
       speed.push(
-        `| [${meta.title}](downstream/${suite}/README.md) (${[/Vitest|Jest/.exec(meta.scope)?.[0], jsdom.jsdomVersion && `jsdom ${jsdom.jsdomVersion}`].filter(Boolean).join(", ")}) | ${run("jsdom")} | ${run("ctrl-dom")} | ${run("ctrl-dom-full")} |`,
+        `| [${meta.title}](downstream/${suite}/README.md) (${[/Vitest|Jest|Bun/.exec(meta.scope)?.[0], jsdom.jsdomVersion && `jsdom ${jsdom.jsdomVersion}`].filter(Boolean).join(", ")}) | ${run("jsdom")} | ${run("ctrl-dom")} | ${run("ctrl-dom-full")} |`,
       );
     detailed.push(
       `| [${meta.title}](../downstream/${suite}/README.md) (${meta.scope}) | [${slug}@${tracked.commit.slice(0, 7)}](${repoUrl}/tree/${tracked.commit}) | ${total} | ${cell("jsdom")} | ${cell("ctrl-dom")} | ${cell("ctrl-dom-full")} |`,
@@ -215,7 +219,7 @@ if (flags.readme) {
   writeSection(
     join(here, "../docs/compatibility.md"),
     [
-      "Each suite is the project's own unmodified tests at a pinned commit, run three ways: on **jsdom** (the project's own setup), on the **ctrl-dom environment** (only the test environment swapped; stock Testing Library), and on **ctrl-dom + its Testing Library** (`@testing-library/*` replaced by ours too). Columns count passing tests; skipped tests are left out. Each suite's README (linked from its name) says how to run it and has its full results; its TRIAGE.md says what still differs and why.",
+      "Each suite runs the project's unmodified tests at a pinned commit: on **jsdom** (the project's own setup), on the **ctrl-dom environment** (only the test environment swapped; stock Testing Library), and, for React suites, on **ctrl-dom + its Testing Library** (`@testing-library/*` replaced by ours too). Columns count passing tests; skipped tests are left out. Each suite's README (linked from its name) says how to run it and has its full results; its TRIAGE.md says what still differs and why.",
       "",
       ...detailed,
       "",
@@ -267,7 +271,10 @@ function suiteResults(tracked: SuiteBaseline, repoUrl: string, slug: string): st
   }
   lines.push(
     "",
-    "**jsdom**: the project's own setup. **ctrl-dom**: the published `@ctrl/dom` as the test environment, the project's Testing Library packages unchanged. **ctrl-dom-full**: the published `@ctrl/dom` with its own Testing Library, user-event and jest-dom.",
+    "**jsdom**: the project's own setup. **ctrl-dom**: the published `@ctrl/dom` as the test environment, the project's Testing Library packages unchanged." +
+      (tracked.modes["ctrl-dom-full"]
+        ? " **ctrl-dom-full**: the published `@ctrl/dom` with its own Testing Library, user-event and jest-dom."
+        : ""),
   );
   if (failing.length !== 0)
     lines.push("", `<details><summary>Failing tests (${failing.length})</summary>`, "", ...failing, "", "</details>");

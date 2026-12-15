@@ -356,5 +356,46 @@
       }
     },
     "date": "2026-11-30"
+  },
+  "carbon": {
+    "preset": "all",
+    "commit": "588d42de3c15197012820b7304718c9beb2c640c",
+    "modes": {
+      "jsdom": {
+        "passed": 13193,
+        "failed": 0,
+        "skipped": 321,
+        "failing": [],
+        "wallMs": 24095,
+        "peakRssBytes": 1048723456,
+        "jsdomVersion": "30.1.3",
+        "flaky": [],
+        "date": "2026-12-15"
+      },
+      "ctrl-dom": {
+        "passed": 13181,
+        "failed": 12,
+        "skipped": 321,
+        "failing": [
+          "tests/Dialog/Dialog.test.ts::Dialog > dispatches close once with trigger \"programmatic\" for a modal opened after mount",
+          "tests/Dialog/Dialog.test.ts::Dialog > dispatches close with trigger \"escape-key\"",
+          "tests/Dialog/Dialog.test.ts::Dialog > dispatches close with trigger \"programmatic\"",
+          "tests/Dialog/Dialog.test.ts::Dialog > exit motion > holds a backdrop click and an Escape the same way",
+          "tests/Dialog/Dialog.test.ts::Dialog > exit motion > holds an Escape and keeps it from closing at once",
+          "tests/Dialog/Dialog.test.ts::Dialog > exit motion > holds close() until the exit motion has run",
+          "tests/Dialog/Dialog.test.ts::Dialog > exit motion > holds close(value) like close() and then sets returnValue",
+          "tests/Dialog/Dialog.test.ts::Dialog > syncs open to false when the browser closes the dialog, so it can open again",
+          "tests/ShellBanner/ShellBanner.test.ts::ShellBanner > dismissing > holds its space under the pointer until the pointer leaves",
+          "tests/utils/horizontal-scroll.test.ts::scrollIntoViewX > scrolls left when the target overflows the left edge, honoring margin",
+          "tests/utils/sticky.test.ts::sticky > puts the sentinel inside the element in a flex parent",
+          "tests/utils/sticky.test.ts::sticky > puts the sentinel inside the element in a grid parent"
+        ],
+        "wallMs": 14954,
+        "peakRssBytes": 880082944,
+        "flaky": [],
+        "date": "2026-12-15"
+      }
+    },
+    "date": "2026-12-15"
   }
 }

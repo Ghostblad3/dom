@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/carbon-design-system/carbon-components-svelte.git",
+  "branch": "master",
+  "commit": "588d42de3c15197012820b7304718c9beb2c640c",
+  "presets": {
+    "smoke": ["tests/Button", "tests/Checkbox", "tests/Modal", "tests/Tabs"],
+    "all": ["tests"]
+  }
+}

@@ -105,7 +105,12 @@ export interface Suite {
   title: string;
   /** The suite's directory (import.meta.dirname): manifest.json, output/, results/. */
   dir: string;
-  runner: "vitest" | "jest";
+  runner: "vitest" | "jest" | "bun";
+  /** Require React peers in the installed release (default true). */
+  react?: boolean;
+  modes?: string[];
+  /** Convert a native report to the shared assertion format after timing. */
+  convertReport?(ctx: ModeContext, json: string, startTime: number): void;
   /** Test paths per preset (default: manifest.json's `presets`); `all` is the tracked one. */
   presets?: Record<string, string[]>;
   /** Modes beyond MODES, never run by default (Sentry's ctrl-dom-nohacks). */
@@ -134,8 +139,8 @@ export interface Suite {
   harnessIn?: string;
   /** Once, after the release is installed. */
   prepare?(ctx: Context): void;
-  /** Writes the mode's config and returns the test runner's Node arguments (filters, workers, the JSON report and --grep are appended). */
-  command(ctx: ModeContext): { argv: string[]; env?: Record<string, string> };
+  /** Writes the mode's config and returns the test runner arguments. Bun supplies its own worker, report and grep flags. */
+  command(ctx: ModeContext): { executable?: string; argv: string[]; env?: Record<string, string> };
   /** Filters as the runner takes them (default: as given). */
   filterArgs?(ctx: Context): string[];
   /** Bucket a failing test's file for the report ("checkbox", "useForm/handleSubmit", ...). */
@@ -190,13 +195,14 @@ export interface ModeRun {
 export async function runSuite(suite: Suite): Promise<void> {
   const manifest = JSON.parse(readFileSync(join(suite.dir, "manifest.json"), "utf8")) as Manifest;
   const presets = suite.presets ?? manifest.presets!;
-  const modesAllowed = [...MODES, ...(suite.extraModes ?? [])];
+  const defaults = suite.modes ?? MODES;
+  const modesAllowed = [...defaults, ...(suite.extraModes ?? [])];
   const { values } = parseArgs({
     options: {
       checkout: { type: "string", default: join(suite.dir, "checkout") },
       preset: { type: "string", default: "smoke" },
       files: { type: "string" },
-      modes: { type: "string", default: MODES.join(",") },
+      modes: { type: "string", default: defaults.join(",") },
       workers: { type: "string", default: String(suite.workers ?? 4) },
       rounds: { type: "string", default: "1" },
       latest: { type: "boolean", default: false },
@@ -280,6 +286,7 @@ export async function runSuite(suite: Suite): Promise<void> {
   ctx.installed = release
     ? installRelease(checkout, {
         from: [...(suite.releaseFrom ?? []).map((dir) => join(checkout, dir)), checkout],
+        react: suite.react,
         jest: suite.runner === "jest",
         sentryTests: SENTRY_REPORTER,
       })
@@ -463,25 +470,27 @@ async function runMode(ctx: ModeContext, previous: ModeRun | undefined, round: s
   const { suite, out, checkout } = ctx;
   const json = join(out, "report.json");
   const log = join(out, "run.log");
-  const { argv, env } = suite.command(ctx);
+  const { executable = process.execPath, argv, env } = suite.command(ctx);
   const filters = suite.filterArgs?.(ctx) ?? ctx.filters;
   const grep = ctx.flags.grep ? ["--testNamePattern", ctx.flags.grep] : [];
   const args =
-    suite.runner === "vitest"
-      ? [
-          ...argv,
-          "--maxWorkers",
-          String(ctx.workers),
-          "--reporter",
-          "default",
-          "--reporter",
-          "json",
-          "--outputFile",
-          json,
-          ...grep,
-          ...filters,
-        ]
-      : [...argv, "--ci", "--maxWorkers", String(ctx.workers), "--json", "--outputFile", json, ...grep, ...filters];
+    suite.runner === "bun"
+      ? [...argv, ...filters]
+      : suite.runner === "vitest"
+        ? [
+            ...argv,
+            "--maxWorkers",
+            String(ctx.workers),
+            "--reporter",
+            "default",
+            "--reporter",
+            "json",
+            "--outputFile",
+            json,
+            ...grep,
+            ...filters,
+          ]
+        : [...argv, "--ci", "--maxWorkers", String(ctx.workers), "--json", "--outputFile", json, ...grep, ...filters];
   console.log(
     `\n=== ${suite.title} ${ctx.preset}: ${ctx.mode}${round} (unmodified upstream tests, ${ctx.workers} workers) ===`,
   );
@@ -490,7 +499,7 @@ async function runMode(ctx: ModeContext, previous: ModeRun | undefined, round: s
   // process.execPath, not the checkout's .nvmrc Node: @ctrl/dom needs Node 26.
   const timed = process.platform === "darwin";
   const start = performance.now();
-  const child = spawn(timed ? "/usr/bin/time" : process.execPath, timed ? ["-l", process.execPath, ...args] : args, {
+  const child = spawn(timed ? "/usr/bin/time" : executable, timed ? ["-l", executable, ...args] : args, {
     cwd: checkout,
     env: {
       ...process.env,
@@ -524,6 +533,8 @@ async function runMode(ctx: ModeContext, previous: ModeRun | undefined, round: s
   const rss = /(\d+)\s+maximum resident set size/.exec(text);
   const cpu = /([\d.]+)\s+real\s+([\d.]+)\s+user\s+([\d.]+)\s+sys/.exec(text);
 
+  const peakTreeRssBytes = tree.stop();
+  suite.convertReport?.(ctx, json, performance.timeOrigin + start);
   const run: ModeRun = {
     mode: ctx.mode,
     code,
@@ -531,7 +542,7 @@ async function runMode(ctx: ModeContext, previous: ModeRun | undefined, round: s
     wallMs,
     cpuMs: cpu ? Math.round((Number(cpu[2]) + Number(cpu[3])) * 1000) : null,
     peakRssBytes: rss ? Number(rss[1]) : null,
-    peakTreeRssBytes: tree.stop(),
+    peakTreeRssBytes,
     report: existsSync(json),
     passed: 0,
     failed: 0,

@@ -128,7 +128,12 @@ export interface InstalledRelease {
  */
 export function installRelease(
   checkout: string,
-  { from, jest = false, sentryTests = false }: { from: string[]; jest?: boolean; sentryTests?: boolean },
+  {
+    from,
+    react = true,
+    jest = false,
+    sentryTests = false,
+  }: { from: string[]; react?: boolean; jest?: boolean; sentryTests?: boolean },
 ): InstalledRelease {
   const store = join(checkout, "node_modules/.ctrl-dom/node_modules");
   rmSync(dirname(store), { recursive: true, force: true });
@@ -173,7 +178,7 @@ export function installRelease(
       if (target === null) {
         // @ctrl/dom's own dependencies are bundled into it (nothing imports them), so one the
         // checkout lacks stays missing; Jest's packages the environment imports must be there.
-        if (dep === "react" || dep === "react-dom" || (kind === "dependency" && name !== "@ctrl/dom"))
+        if ((react && (dep === "react" || dep === "react-dom")) || (kind === "dependency" && name !== "@ctrl/dom"))
           throw new Error(`${name}: ${dep} is not installed in ${checkout} (looked from ${lookup.join(", ")})`);
         if (kind === "peer" && !optional.has(dep))
           console.warn(`warning: ${name} peer ${dep} is not installed in ${checkout}`);
