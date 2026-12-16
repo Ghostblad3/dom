@@ -28,7 +28,7 @@ import {
 } from "../nodes/constants.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import type { Document } from "../nodes/Document.ts";
-import { nextInTree, shadowRootImpl } from "../nodes/traverse.ts";
+import { nextElementSibling, nextInTree, previousElementSibling, shadowRootImpl } from "../nodes/traverse.ts";
 import { attr, classTokens, asciiLowercase, prefixFlag, syncStyleAttribute } from "../nodes/attributes.ts";
 import { hasAsciiWhitespace, isAsciiWhitespace } from "../ascii.ts";
 import { tagId } from "../nodes/tags.ts";
@@ -101,6 +101,7 @@ import {
 } from "./parser.ts";
 import {
   predicates,
+  sameType,
   type Predicate,
   matchesLang,
   directionality,
@@ -159,7 +160,13 @@ const HTML_CASE_INSENSITIVE_ATTRS = new Set([
 ]);
 
 /** Predicate-based pseudo-classes whose result depends only on attributes/tree (Document._version). */
-const STABLE_PREDICATES = new Set([
+export const STABLE_PREDICATES = new Set([
+  P_FIRST_CHILD,
+  P_LAST_CHILD,
+  P_ONLY_CHILD,
+  P_FIRST_OF_TYPE,
+  P_LAST_OF_TYPE,
+  P_ONLY_OF_TYPE,
   P_LINK,
   P_ANY_LINK,
   P_VISITED,
@@ -173,12 +180,30 @@ const STABLE_PREDICATES = new Set([
   P_OPEN,
 ]);
 
+/** Only :nth-* and equivalent selectors need per-query sibling positions. */
+export class NthMemo {
+  /** The An+B coefficients belong to this selector, even when its memo is cleared. */
+  readonly a: number;
+  readonly b: number;
+  el: NodeImpl | null = null;
+  index = 0;
+  version = -1;
+  parent: NodeImpl | null = null;
+  count = 0;
+  countVersion = -1;
+
+  constructor(a: number, b: number) {
+    this.a = a;
+    this.b = b;
+  }
+}
+
 /** One compiled simple selector. Every field is initialized so all tests share one shape. */
 export class Test {
   declare op: number;
   /** Exact name (type/attribute local name, id, class). */
   declare name: string;
-  /** ASCII-lowercased name. */
+  /** ASCII-lowercased type, attribute or id. */
   declare lower: string;
   /** For type tests: true when the namespace must equal `ns`. For attribute tests: true when any namespace is allowed. */
   declare nsCheck: boolean;
@@ -188,18 +213,13 @@ export class Test {
   declare value: string;
   declare valueLower: string;
   declare valueCase: number;
-  declare a: number;
-  declare b: number;
+  /** Tag id, class hash or direction, according to the opcode. */
+  declare code: number;
   declare list: CList | null;
   declare fn: Predicate | null;
   declare args: string[];
   // Single-slot index memo for :nth-* (valid within one top-level query; see resetMemos).
-  declare memoEl: NodeImpl | null;
-  declare memoIdx: number;
-  declare memoVersion: number;
-  declare memoParent: NodeImpl | null;
-  declare memoCount: number;
-  declare memoCountVersion: number;
+  declare nth: NthMemo | null;
   /** Depends on state outside Document._version (a non-STABLE predicate, :dir(), :state()): evaluations are logged (StateDeps). */
   declare volatileTest: boolean;
 
@@ -213,17 +233,11 @@ export class Test {
     this.value = "";
     this.valueLower = "";
     this.valueCase = VC_SENSITIVE;
-    this.a = 0;
-    this.b = 0;
+    this.code = 0;
     this.list = null;
     this.fn = null;
     this.args = EMPTY_ARGS;
-    this.memoEl = null;
-    this.memoIdx = 0;
-    this.memoVersion = -1;
-    this.memoParent = null;
-    this.memoCount = 0;
-    this.memoCountVersion = -1;
+    this.nth = null;
     this.volatileTest = false;
   }
 }
@@ -245,39 +259,38 @@ export class CComplex {
   declare pseudoElement: string;
   /** Packed specificity (see packSpecificity). */
   declare specificity: number;
-  /** Source text. */
-  declare text: string;
   /** Matcher closure (built on first call). */
-  declare fn: Matcher;
-  declare compiled: boolean;
+  declare fn: Matcher | null;
 
-  constructor() {
-    this.comps = [];
-    this.combs = [];
-    this.last = 0;
+  constructor(count: number) {
+    this.comps = new Array(count);
+    this.combs = count === 1 ? [] : new Array(count - 1);
+    this.last = count - 1;
     this.leading = C_NONE;
     this.hasDomain = 0;
     this.pseudoElement = "";
     this.specificity = 0;
-    this.text = "";
-    this.compiled = false;
-    this.fn = (el) => compiledComplex(this)(el);
+    this.fn = null;
   }
 }
 
 export class CList {
   declare items: CComplex[];
   /** Matches if any item matches (built on first call). */
-  declare fn: Matcher;
-  declare compiled: boolean;
-  constructor() {
-    this.items = [];
-    this.compiled = false;
-    this.fn = (el) => compiledList(this)(el);
+  declare fn: Matcher | null;
+  constructor(count: number) {
+    this.items = new Array(count);
+    this.fn = null;
   }
 }
 
 export type Matcher = (el: NodeImpl) => boolean;
+
+/** Reuse immutable tests only while compiling a batch of style rules. */
+export interface SelectorBatch {
+  classTests: Test[];
+  predicateTests: Map<Predicate, Test>;
+}
 
 /** Results of a compilation besides the program itself. */
 export class CompileInfo {
@@ -287,8 +300,9 @@ export class CompileInfo {
   declare volatile: boolean;
   /** Contains :scope. */
   declare usesScope: boolean;
-  /** :nth-* tests whose memos must be reset after each top-level query. */
-  declare nthTests: Test[];
+  /** Sibling positions to reset after each top-level query. */
+  declare nthMemos: NthMemo[] | null;
+  declare batch: SelectorBatch | undefined;
   /** Namespace resolution: prefix → URI (undefined = undeclared). */
   resolve: ((prefix: string) => string | null | undefined) | null;
   /** Default namespace (undefined = none declared: type selectors match any namespace). */
@@ -302,10 +316,11 @@ export class CompileInfo {
    */
   declare forgivingDropped: boolean;
 
-  constructor() {
+  constructor(batch?: SelectorBatch) {
+    this.batch = batch;
     this.volatile = false;
     this.usesScope = false;
-    this.nthTests = [];
+    this.nthMemos = null;
     this.resolve = null;
     this.defaultNs = undefined;
     this.error = "";
@@ -374,8 +389,10 @@ function compoundSpecificity(c: Compound): number {
           case P_IS:
           case P_NOT:
           case P_HAS:
-          case P_CURRENT:
             s += listSpecificity(simple.list);
+            break;
+          case P_CURRENT:
+            s += simple.list === null ? B1 : listSpecificity(simple.list);
             break;
           case P_NTH_CHILD:
           case P_NTH_LAST_CHILD:
@@ -402,46 +419,39 @@ function resolvePrefix(info: CompileInfo, prefix: string): string | null | undef
   return info.resolve === null ? undefined : info.resolve(prefix);
 }
 
-export function compileList(list: SelectorList, info: CompileInfo): CList {
-  const out = new CList();
-  for (let i = 0; i < list.items.length; i++) {
-    const cx = list.items[i];
-    if (!cx.invalid) out.items.push(compileComplex(cx, info));
-  }
-  return out;
-}
-
-/** Forgiving lists also drop items that fail to compile (e.g. an undeclared namespace prefix). */
-function compileForgivingList(list: SelectorList, info: CompileInfo): CList {
-  const out = new CList();
+// The parser already knows list lengths. Allocate the retained arrays up front and
+// trim the ones that dropped invalid items or omitted tests during compilation.
+export function compileList(list: SelectorList, info: CompileInfo, forgiving = false): CList {
+  const out = new CList(list.items.length);
+  let count = 0;
   for (let i = 0; i < list.items.length; i++) {
     const cx = list.items[i];
     if (cx.invalid) {
-      info.forgivingDropped = true;
+      if (forgiving) info.forgivingDropped = true;
       continue;
     }
     const saved = info.error;
     const compiled = compileComplex(cx, info);
-    if (info.error !== saved) {
+    // Forgiving lists also drop items that fail to compile (e.g. an undeclared namespace prefix).
+    if (forgiving && info.error !== saved) {
       info.error = saved;
       info.forgivingDropped = true;
-    } else out.items.push(compiled);
+    } else out.items[count++] = compiled;
   }
+  if (count !== out.items.length) out.items.length = count;
   return out;
 }
 
 export function compileComplex(cx: Complex, info: CompileInfo): CComplex {
-  const out = new CComplex();
   const n = cx.compounds.length;
-  for (let i = n - 1; i >= 0; i--) {
-    const compound = cx.compounds[i];
-    out.comps.push(compileCompound(compound, info, out, i === n - 1));
-    if (i > 0) out.combs.push(cx.combinators[i - 1]);
+  const out = new CComplex(n);
+  for (let i = 0; i < n; i++) {
+    const j = n - 1 - i;
+    out.comps[i] = compileCompound(cx.compounds[j], info, out, i === 0);
+    if (j > 0) out.combs[i] = cx.combinators[j - 1];
   }
-  out.last = n - 1;
   out.leading = cx.leading;
   out.specificity = complexSpecificity(cx);
-  out.text = cx.text;
   if (cx.leading !== C_NONE) out.hasDomain = hasDomain(cx);
   return out;
 }
@@ -466,8 +476,11 @@ function hasDomain(cx: Complex): number {
 }
 
 function compileCompound(c: Compound, info: CompileInfo, owner: CComplex, isSubject: boolean): Test[] {
-  const tests: Test[] = [];
   const end = c.pseudoElementIndex === -1 ? c.simples.length : c.pseudoElementIndex;
+  const defaultNs = info.defaultNs;
+  const impliedNamespace = defaultNs !== undefined && needsImpliedNamespace(c, end);
+  const tests: Test[] = new Array(c.simples.length + (impliedNamespace ? 1 : 0));
+  let count = 0;
   for (let i = 0; i < c.simples.length; i++) {
     const s = c.simples[i];
     if (i >= end) {
@@ -478,18 +491,19 @@ function compileCompound(c: Compound, info: CompileInfo, owner: CComplex, isSubj
       // User-action pseudo-classes after a pseudo-element apply to the originating element here.
     }
     const t = compileSimple(s, info);
-    if (t !== null) tests.push(t);
+    if (t !== null) tests[count++] = t;
   }
   // https://drafts.csswg.org/css-namespaces-3/#css-qnames: with a default namespace, a compound
   // without a type selector has an implied `*` in that namespace — except a compound of only
   // :host-family pseudo-classes, which targets the featureless host
   // (https://drafts.csswg.org/selectors-4/#featureless).
-  if (info.defaultNs !== undefined && needsImpliedNamespace(c, end)) {
+  if (impliedNamespace) {
     const t = new Test(O_UNIVERSAL_NS);
     t.nsCheck = true;
-    t.ns = info.defaultNs;
-    tests.push(t);
+    t.ns = defaultNs;
+    tests[count++] = t;
   }
+  if (count !== tests.length) tests.length = count;
   return tests;
 }
 
@@ -545,7 +559,7 @@ function compileSimple(s: Simple, info: CompileInfo): Test | null {
       const t = new Test(O_TYPE);
       t.name = s.name;
       t.lower = asciiLowercase(s.name);
-      t.a = tagId(t.lower);
+      t.code = tagId(t.lower);
       t.nsCheck = nsCheck;
       t.ns = ns;
       return t;
@@ -557,9 +571,17 @@ function compileSimple(s: Simple, info: CompileInfo): Test | null {
       return t;
     }
     case S_CLASS: {
+      // Share immutable class tests across rules. A collision replaces only the
+      // lookup slot. Earlier rules still hold the original test and spelling.
+      const slots = info.batch?.classTests;
+      const hash = classHash(s.name);
+      const slot = slots === undefined ? 0 : hash & (slots.length - 1);
+      const existing = slots?.[slot];
+      if (existing?.name === s.name) return existing;
       const t = new Test(O_CLASS);
       t.name = s.name;
-      t.lower = asciiLowercase(s.name);
+      t.code = hash;
+      if (slots !== undefined) slots[slot] = t;
       return t;
     }
     case S_ATTR:
@@ -617,8 +639,10 @@ function compilePseudoClass(s: Simple, info: CompileInfo): Test | null {
     case P_IS:
     case P_WHERE:
     case P_CURRENT: {
+      // Bare :current uses its predicate, only :current(...) has a list.
+      if (s.list === null) break;
       const t = new Test(O_IS);
-      t.list = compileForgivingList(s.list!, info);
+      t.list = compileList(s.list, info, true);
       return t;
     }
     case P_NOT: {
@@ -634,29 +658,12 @@ function compilePseudoClass(s: Simple, info: CompileInfo): Test | null {
     case P_NTH_CHILD:
     case P_NTH_LAST_CHILD:
     case P_NTH_OF_TYPE:
-    case P_NTH_LAST_OF_TYPE:
-      return nthTest(s.pseudo, s.a, s.b, s.list, info);
-    case P_FIRST_CHILD:
-      return nthTest(P_NTH_CHILD, 0, 1, null, info);
-    case P_LAST_CHILD:
-      return nthTest(P_NTH_LAST_CHILD, 0, 1, null, info);
-    case P_FIRST_OF_TYPE:
-      return nthTest(P_NTH_OF_TYPE, 0, 1, null, info);
-    case P_LAST_OF_TYPE:
-      return nthTest(P_NTH_LAST_OF_TYPE, 0, 1, null, info);
-    case P_ONLY_CHILD:
-    case P_ONLY_OF_TYPE: {
-      // :first-child:last-child, :first-of-type:last-of-type
-      const ofType = s.pseudo === P_ONLY_OF_TYPE;
-      const t = new Test(O_IS);
-      const cl = new CList();
-      const cx = new CComplex();
-      cx.comps.push([
-        nthTest(ofType ? P_NTH_OF_TYPE : P_NTH_CHILD, 0, 1, null, info),
-        nthTest(ofType ? P_NTH_LAST_OF_TYPE : P_NTH_LAST_CHILD, 0, 1, null, info),
-      ]);
-      cl.items.push(cx);
-      t.list = cl;
+    case P_NTH_LAST_OF_TYPE: {
+      // O_NTH_CHILD..O_NTH_LAST_OF_TYPE follow the order of P_NTH_CHILD..P_NTH_LAST_OF_TYPE.
+      const t = new Test(O_NTH_CHILD + (s.pseudo - P_NTH_CHILD));
+      if (s.list !== null) t.list = compileList(s.list, info);
+      t.nth = new NthMemo(s.a, s.b);
+      (info.nthMemos ??= []).push(t.nth);
       return t;
     }
     case P_EMPTY:
@@ -676,7 +683,8 @@ function compilePseudoClass(s: Simple, info: CompileInfo): Test | null {
     }
     case P_LANG: {
       const t = new Test(O_LANG);
-      t.args = s.args;
+      // The parser reuses argument arrays. Compiled selectors can outlive the parse.
+      t.args = s.args.slice();
       return t;
     }
     case P_DIR: {
@@ -685,13 +693,13 @@ function compilePseudoClass(s: Simple, info: CompileInfo): Test | null {
       if (dir !== "ltr" && dir !== "rtl") return new Test(O_NEVER);
       const t = new Test(O_DIR);
       t.volatileTest = true;
-      t.a = dir === "rtl" ? 2 : 1;
+      t.code = dir === "rtl" ? 2 : 1;
       return t;
     }
     case P_HEADING: {
       // https://drafts.csswg.org/selectors-5/#headings — h1..h6 (heading level = digit).
       const t = new Test(O_HEADING);
-      t.args = s.args;
+      if (s.args.length !== 0) t.args = s.args.slice();
       return t;
     }
     case P_STATE: {
@@ -707,35 +715,31 @@ function compilePseudoClass(s: Simple, info: CompileInfo): Test | null {
     fail(info, "unsupported pseudo-class :" + s.name);
     return new Test(O_NEVER);
   }
-  const t = new Test(O_PREDICATE);
-  if (!STABLE_PREDICATES.has(s.pseudo)) {
-    info.volatile = true;
-    t.volatileTest = true;
-  }
-  t.fn = fn;
-  t.name = s.name;
-  return t;
+  const volatile = !STABLE_PREDICATES.has(s.pseudo);
+  if (volatile) info.volatile = true;
+  return predicateTest(fn, volatile, info.batch);
 }
 
-function nthTest(p: number, a: number, b: number, list: SelectorList | null, info: CompileInfo): Test {
-  // O_NTH_CHILD..O_NTH_LAST_OF_TYPE are in the order of P_NTH_CHILD..P_NTH_LAST_OF_TYPE.
-  const t = new Test(O_NTH_CHILD + (p - P_NTH_CHILD));
-  t.a = a;
-  t.b = b;
-  if (list !== null) t.list = compileList(list, info);
-  info.nthTests.push(t);
+// Volatile state is logged per element in StateDeps, so even :hover can share
+// its immutable test. A replaced predicate gets its own record.
+function predicateTest(fn: Predicate, volatile: boolean, batch?: SelectorBatch): Test {
+  const existing = batch?.predicateTests.get(fn);
+  if (existing?.volatileTest === volatile) return existing;
+  const t = new Test(O_PREDICATE);
+  t.fn = fn;
+  t.volatileTest = volatile;
+  batch?.predicateTests.set(fn, t);
   return t;
 }
 
 /** Drop per-query memos (they hold node references). */
-export function resetMemos(info: CompileInfo): void {
-  const tests = info.nthTests;
-  for (let i = 0; i < tests.length; i++) {
-    const t = tests[i];
-    t.memoEl = null;
-    t.memoParent = null;
-    t.memoVersion = -1;
-    t.memoCountVersion = -1;
+export function resetMemos(memos: NthMemo[]): void {
+  for (let i = 0; i < memos.length; i++) {
+    const memo = memos[i];
+    memo.el = null;
+    memo.parent = null;
+    memo.version = -1;
+    memo.countVersion = -1;
   }
 }
 
@@ -872,11 +876,11 @@ export function setHostContext(el: NodeImpl | null): NodeImpl | null {
 // --- matching ------------------------------------------------------------------------------
 
 export function matchList(list: CList, el: NodeImpl): boolean {
-  return list.fn(el);
+  return compiledList(list)(el);
 }
 
 export function matchComplex(cx: CComplex, el: NodeImpl): boolean {
-  return cx.fn(el);
+  return compiledComplex(cx)(el);
 }
 
 // --- closure building ------------------------------------------------------------------------
@@ -884,20 +888,13 @@ export function matchComplex(cx: CComplex, el: NodeImpl): boolean {
 const NEVER: Matcher = () => false;
 const ALWAYS: Matcher = () => true;
 
+// Many rules never reach the matcher. Allocate a closure only on first use.
 export function compiledList(list: CList): Matcher {
-  if (!list.compiled) {
-    list.compiled = true;
-    list.fn = listFn(list);
-  }
-  return list.fn;
+  return (list.fn ??= listFn(list));
 }
 
 function compiledComplex(cx: CComplex): Matcher {
-  if (!cx.compiled) {
-    cx.compiled = true;
-    cx.fn = complexFn(cx, 0);
-  }
-  return cx.fn;
+  return (cx.fn ??= complexFn(cx, 0));
 }
 
 function listFn(list: CList): Matcher {
@@ -927,7 +924,7 @@ function subjectTagTest(cx: CComplex): Test | null {
   const tests = cx.comps[0];
   for (let i = 0; i < tests.length; i++) {
     const t = tests[i];
-    if (t.op === O_TYPE) return !t.nsCheck && t.a !== 0 ? t : null;
+    if (t.op === O_TYPE) return !t.nsCheck && t.code !== 0 ? t : null;
   }
   return null;
 }
@@ -953,7 +950,7 @@ function tagDispatch(items: CComplex[]): Matcher | null {
     if (t !== null) {
       keyed++;
       if (items[i].last === 0 && items[i].comps[0].length === 1) bareCount++;
-      if (t.a > maxTag) maxTag = t.a;
+      if (t.code > maxTag) maxTag = t.code;
     }
   }
   if (keyed === 0) return null;
@@ -961,7 +958,7 @@ function tagDispatch(items: CComplex[]): Matcher | null {
   /** 1 = an item that is just this tag (`h1`): the element matches. `bare[0]` stays 0 (unknown tag). */
   const bare = new Uint8Array(maxTag + 1);
   if (bareCount === items.length) {
-    for (let i = 0; i < items.length; i++) bare[items[i].comps[0][0].a] = 1;
+    for (let i = 0; i < items.length; i++) bare[items[i].comps[0][0].code] = 1;
     return (el) => ((el.flags & F_HTML) !== 0 ? el.tag <= maxTag && bare[el.tag] === 1 : matchesAnyFn(allFns, el));
   }
   let hasBuckets = false;
@@ -971,10 +968,10 @@ function tagDispatch(items: CComplex[]): Matcher | null {
     const cx = items[i];
     const t = subjectTagTest(cx);
     if (t === null) rest.push(allFns[i]);
-    else if (cx.last === 0 && cx.comps[0].length === 1) bare[t.a] = 1;
+    else if (cx.last === 0 && cx.comps[0].length === 1) bare[t.code] = 1;
     else {
       hasBuckets = true;
-      (buckets[t.a] ??= []).push(allFns[i]);
+      (buckets[t.code] ??= []).push(allFns[i]);
     }
   }
   if (!hasBuckets && rest.length === 1) {
@@ -1026,7 +1023,7 @@ function testFn(t: Test): Matcher {
     case O_TYPE: {
       const lower = t.lower;
       const name = t.name;
-      const tag = t.a;
+      const tag = t.code;
       if (!t.nsCheck) {
         if (tag !== 0) return (el) => ((el.flags & F_HTML) !== 0 ? el.tag === tag : el.name === name);
         return (el) => ((el.flags & F_HTML) !== 0 ? el.name === lower : el.name === name);
@@ -1037,11 +1034,8 @@ function testFn(t: Test): Matcher {
     }
     case O_CLASS: {
       const name = t.name;
-      return (el) => {
-        const tokens = classTokens(el);
-        for (let i = 0; i < tokens.length; i++) if (tokens[i] === name) return true;
-        return tokens.length !== 0 && isQuirks(el.doc) && quirksClassMatch(tokens, t.lower);
-      };
+      const lower = asciiLowercase(name);
+      return (el) => matchesClass(el, name, lower);
     }
     case O_ID: {
       const name = t.name;
@@ -1291,8 +1285,7 @@ function complexFn(cx: CComplex, k: number): Matcher {
     case C_NEXT_SIBLING:
       return (el) => {
         if (!comp(el)) return false;
-        let p = el.prev;
-        while (p !== null && p.type !== ELEMENT_NODE) p = p.prev;
+        const p = previousElementSibling(el);
         return p !== null && left(p);
       };
     case C_SUBSEQUENT_SIBLING:
@@ -1327,11 +1320,8 @@ function relatesToAnchor(rel: number, el: NodeImpl): boolean {
     case C_DESCENDANT:
       for (let p = el.parent; p !== null; p = p.parent) if (p === anchor) return true;
       return false;
-    case C_NEXT_SIBLING: {
-      let p = el.prev;
-      while (p !== null && p.type !== ELEMENT_NODE) p = p.prev;
-      return p === anchor;
-    }
+    case C_NEXT_SIBLING:
+      return previousElementSibling(el) === anchor;
     case C_SUBSEQUENT_SIBLING:
       for (let p = el.prev; p !== null; p = p.prev) if (p === anchor) return true;
       return false;
@@ -1431,7 +1421,7 @@ function quirksClassMatch(tokens: readonly string[], lower: string): boolean {
 function matchVolatile(t: Test, el: NodeImpl): boolean {
   let result: boolean;
   if (t.op === O_PREDICATE) result = t.fn!(el);
-  else if (t.op === O_DIR) result = directionality(el) === t.a;
+  else if (t.op === O_DIR) result = directionality(el) === t.code;
   else result = customState(el, t.name);
   if (depOn) logDep(t, el, result);
   return result;
@@ -1556,15 +1546,12 @@ function anb(a: number, b: number, idx: number): boolean {
   return d / a >= 0 && d % a === 0;
 }
 
-function sameType(x: NodeImpl, el: NodeImpl): boolean {
-  return x.name === el.name && x.ns === el.ns;
-}
-
 /** https://drafts.csswg.org/selectors-4/#child-index */
 function matchNth(t: Test, el: NodeImpl): boolean {
   const list = t.list;
   if (list !== null && !matchList(list, el)) return false;
   const version = el.doc[$version];
+  const memo = t.nth!;
   const ofType = t.op === O_NTH_OF_TYPE || t.op === O_NTH_LAST_OF_TYPE;
   const fromEnd = t.op === O_NTH_LAST_CHILD || t.op === O_NTH_LAST_OF_TYPE;
   // Forward index, with a memo keyed by the previous counted sibling (consecutive siblings in
@@ -1576,8 +1563,8 @@ function matchNth(t: Test, el: NodeImpl): boolean {
     p = p.prev;
   }
   if (p !== null) {
-    if (p === t.memoEl && t.memoVersion === version) {
-      idx = t.memoIdx + 1;
+    if (p === memo.el && memo.version === version) {
+      idx = memo.index + 1;
     } else {
       idx = 2;
       for (let q = p.prev; q !== null; q = q.prev) {
@@ -1585,28 +1572,28 @@ function matchNth(t: Test, el: NodeImpl): boolean {
       }
     }
   }
-  t.memoEl = el;
-  t.memoIdx = idx;
-  t.memoVersion = version;
-  if (!fromEnd) return anb(t.a, t.b, idx);
+  memo.el = el;
+  memo.index = idx;
+  memo.version = version;
+  if (!fromEnd) return anb(memo.a, memo.b, idx);
   // From the end: total count of counted siblings (memoized per parent; only valid for :nth-last-child without `of`
   // and without type, since the memo is shared across element types).
   const parent = el.parent;
   let total: number;
-  if (!ofType && list === null && parent !== null && parent === t.memoParent && t.memoCountVersion === version) {
-    total = t.memoCount;
+  if (!ofType && list === null && parent !== null && parent === memo.parent && memo.countVersion === version) {
+    total = memo.count;
   } else {
     total = idx;
     for (let q = el.next; q !== null; q = q.next) {
       if (q.type === ELEMENT_NODE && (ofType ? sameType(q, el) : list === null || matchList(list, q))) total++;
     }
     if (!ofType && list === null) {
-      t.memoParent = parent;
-      t.memoCount = total;
-      t.memoCountVersion = version;
+      memo.parent = parent;
+      memo.count = total;
+      memo.countVersion = version;
     }
   }
-  return anb(t.a, t.b, total - idx + 1);
+  return anb(memo.a, memo.b, total - idx + 1);
 }
 
 /** https://drafts.csswg.org/selectors-4/#relational */
@@ -1617,10 +1604,11 @@ function matchHas(list: CList, anchor: NodeImpl): boolean {
   const items = list.items;
   for (let i = 0; i < items.length && !r; i++) {
     const cx = items[i];
+    const fn = compiledComplex(cx);
     switch (cx.hasDomain) {
       case H_CHILDREN:
         for (let c = anchor.first; c !== null; c = c.next) {
-          if (c.type === ELEMENT_NODE && cx.fn(c)) {
+          if (c.type === ELEMENT_NODE && fn(c)) {
             r = true;
             break;
           }
@@ -1628,7 +1616,7 @@ function matchHas(list: CList, anchor: NodeImpl): boolean {
         break;
       case H_DESCENDANTS:
         for (let c = anchor.first; c !== null;) {
-          if (c.type === ELEMENT_NODE && cx.fn(c)) {
+          if (c.type === ELEMENT_NODE && fn(c)) {
             r = true;
             break;
           }
@@ -1636,14 +1624,13 @@ function matchHas(list: CList, anchor: NodeImpl): boolean {
         }
         break;
       case H_NEXT_SIBLING: {
-        let c = anchor.next;
-        while (c !== null && c.type !== ELEMENT_NODE) c = c.next;
-        r = c !== null && cx.fn(c);
+        const c = nextElementSibling(anchor);
+        r = c !== null && fn(c);
         break;
       }
       case H_SIBLINGS:
         for (let c = anchor.next; c !== null; c = c.next) {
-          if (c.type === ELEMENT_NODE && cx.fn(c)) {
+          if (c.type === ELEMENT_NODE && fn(c)) {
             r = true;
             break;
           }
@@ -1652,12 +1639,12 @@ function matchHas(list: CList, anchor: NodeImpl): boolean {
       case H_SIBLINGS_AND_DESCENDANTS:
         for (let s = anchor.next; s !== null && !r; s = s.next) {
           if (s.type !== ELEMENT_NODE) continue;
-          if (cx.fn(s)) {
+          if (fn(s)) {
             r = true;
             break;
           }
           for (let c = s.first; c !== null;) {
-            if (c.type === ELEMENT_NODE && cx.fn(c)) {
+            if (c.type === ELEMENT_NODE && fn(c)) {
               r = true;
               break;
             }
@@ -1716,7 +1703,7 @@ export function ancestorHashes(cx: CComplex): number[] {
         const t = tests[i];
         let h = -1;
         if (pass === 0 && t.op === O_ID) h = idHash(t.name);
-        else if (pass === 1 && t.op === O_CLASS) h = classHash(t.name);
+        else if (pass === 1 && t.op === O_CLASS) h = t.code;
         else if (pass === 2 && t.op === O_TYPE) h = tagHash(t.lower);
         if (h !== -1 && out.indexOf(h) === -1) out.push(h);
       }
@@ -1773,8 +1760,8 @@ export function commonSubjectTag(list: CList): number {
   for (let i = 0; i < n; i++) {
     const t = subjectTagTest(items[i]);
     if (t === null) return 0;
-    if (i === 0) tag = t.a;
-    else if (t.a !== tag) return 0;
+    if (i === 0) tag = t.code;
+    else if (t.code !== tag) return 0;
   }
   return tag;
 }
@@ -1841,42 +1828,16 @@ export function isTrivialSubjectKey(cx: CComplex): boolean {
   return op === O_CLASS || op === O_ID;
 }
 
-/** Fast-path CComplex for a plain or escaped `.className` selector without invoking SelectorParser. */
-export function compileSingleClass(text: string, name: string): CComplex {
-  const cx = new CComplex();
-  const t = new Test(O_CLASS);
-  t.name = name;
-  t.lower = asciiLowercase(name);
-  cx.comps = [[t]];
-  cx.specificity = 1024; // (0, 1, 0)
-  cx.text = text;
-  return cx;
+export function matchesClass(el: NodeImpl, name: string, lower?: string): boolean {
+  const tokens = classTokens(el);
+  for (let i = 0; i < tokens.length; i++) if (tokens[i] === name) return true;
+  return tokens.length !== 0 && isQuirks(el.doc) && quirksClassMatch(tokens, lower ?? asciiLowercase(name));
 }
 
-/** Fast-path CComplex for `.className:pseudo` (Tailwind hover/focus/disabled/checked variants). */
-export function compileClassWithPseudo(
-  text: string,
-  className: string,
-  pseudoName: string,
-  volatile: boolean,
-): CComplex | null {
-  const fn = predicates[pseudoName];
+/** Only the predicate remains after the cascade has matched the class key. */
+export function compileClassPredicate(name: string, volatile: boolean, batch?: SelectorBatch): Matcher | null {
+  const fn = predicates[name];
   if (fn === undefined) return null;
-  const cx = new CComplex();
-  const ct = new Test(O_CLASS);
-  ct.name = className;
-  ct.lower = asciiLowercase(className);
-  const pt = new Test(O_PREDICATE);
-  pt.fn = fn;
-  pt.name = pseudoName;
-  pt.volatileTest = volatile;
-  cx.comps = [[ct, pt]];
-  cx.specificity = 2048; // (0, 2, 0)
-  cx.text = text;
-  return cx;
-}
-
-/** Predicate-only matcher for a `compileClassWithPseudo` selector when the class key was already matched by bucketing. */
-export function classPseudoKeyedFn(cx: CComplex): Matcher {
-  return testFn(cx.comps[0][1]);
+  if (!volatile) return fn;
+  return testFn(predicateTest(fn, true, batch));
 }

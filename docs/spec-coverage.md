@@ -22,7 +22,7 @@ spec, `wai-aria-1.2` is `aria`), and links without a fragment are ignored. Secti
 
 | Spec | Implemented | Tested | WPT only | Untested |
 | --- | --: | --: | --: | --: |
-| [HTML Standard](#html-standard) | 805 | 623 | 53 | 129 |
+| [HTML Standard](#html-standard) | 805 | 626 | 52 | 127 |
 | [DOM Standard](#dom-standard) | 275 | 248 | 20 | 7 |
 | [CSS: cssom](#css-cssom) | 81 | 51 | 18 | 12 |
 | [CSS: geometry](#css-geometry) | 61 | 54 | 3 | 4 |
@@ -30,7 +30,7 @@ spec, `wai-aria-1.2` is `aria`), and links without a fragment are ignored. Secti
 | [CSS: cssom-view](#css-cssom-view) | 36 | 23 | 3 | 10 |
 | [XMLHttpRequest Standard](#xmlhttprequest-standard) | 34 | 4 | 0 | 30 |
 | [CSS: css-syntax](#css-css-syntax) | 33 | 14 | 0 | 19 |
-| [CSS: selectors](#css-selectors) | 29 | 14 | 4 | 11 |
+| [CSS: selectors](#css-selectors) | 30 | 15 | 4 | 11 |
 | [CSS: css-values](#css-css-values) | 28 | 12 | 0 | 16 |
 | [SVG 2](#svg-2) | 26 | 10 | 0 | 16 |
 | [W3C: selection-api](#w3c-selection-api) | 21 | 7 | 1 | 13 |
@@ -104,7 +104,7 @@ spec, `wai-aria-1.2` is `aria`), and links without a fragment are ignored. Secti
 | [W3C: webappsec-secure-contexts](#w3c-webappsec-secure-contexts) | 1 | 1 | 0 | 0 |
 | [W3C: webdriver](#w3c-webdriver) | 1 | 0 | 0 | 1 |
 | [WebSockets Standard](#websockets-standard) | 1 | 0 | 0 | 1 |
-| **All** | 1817 | 1262 | 114 | 441 |
+| **All** | 1818 | 1266 | 113 | 439 |
 
 ## Web-platform-tests fixtures
 
@@ -173,7 +173,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 
 ## HTML Standard
 
-<https://html.spec.whatwg.org/> — 805 sections implemented, 623 tested, 53 by WPT only, 129 untested.
+<https://html.spec.whatwg.org/> — 805 sections implemented, 626 tested, 52 by WPT only, 127 untested.
 
 | Section | Implemented in | Tests |
 | --- | --- | --- |
@@ -184,7 +184,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 | [adjust-foreign-attributes](https://html.spec.whatwg.org/#adjust-foreign-attributes) | `dom/parser/treebuilder.ts` | **untested** |
 | [adjust-svg-attributes](https://html.spec.whatwg.org/#adjust-svg-attributes) | `dom/parser/treebuilder.ts` | **untested** |
 | [adjusted-current-node](https://html.spec.whatwg.org/#adjusted-current-node) | `dom/parser/treebuilder.ts` | **untested** |
-| [adoption-agency-algorithm](https://html.spec.whatwg.org/#adoption-agency-algorithm) | `dom/parser/treebuilder.ts` | WPT: `custom-elements/append-children-to-new-parent-cycle.html` |
+| [adoption-agency-algorithm](https://html.spec.whatwg.org/#adoption-agency-algorithm) | `dom/parser/treebuilder.ts` | `dom/parser/fragment-buffers.test.ts`; WPT: `custom-elements/append-children-to-new-parent-cycle.html` |
 | [after-attribute-name-state](https://html.spec.whatwg.org/#after-attribute-name-state) | `dom/parser/tokenizer.ts` | **untested** |
 | [after-attribute-value-(quoted](https://html.spec.whatwg.org/#after-attribute-value-(quoted) | `dom/parser/tokenizer.ts` | **untested** |
 | [animationframeprovider-cancelanimationframe](https://html.spec.whatwg.org/#animationframeprovider-cancelanimationframe) | `dom/window/Window.ts` | `dom/window/window-apis.test.ts` |
@@ -655,7 +655,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 | [hiding-popover-nesting-count](https://html.spec.whatwg.org/#hiding-popover-nesting-count) | `dom/html/top-layer.ts` | `dom/html/close-watchers-light-dismiss.test.ts` |
 | [hint-stack-parent](https://html.spec.whatwg.org/#hint-stack-parent) | `dom/html/top-layer.ts` | `dom/html/invokers-toggle.test.ts` |
 | [html-element-constructors](https://html.spec.whatwg.org/#html-element-constructors) | `dom/html/HTMLElement.ts`, `dom/html/custom-elements.ts`, `dom/html/registry.ts` | `dom/html/custom-elements-windows.test.ts`, `dom/html/custom-elements.test.ts`, `dom/html/wpt-custom-elements.test.ts`, `dom/nodes/per-document-gates.test.ts` +1; WPT: `custom-elements/HTMLElement-constructor-customized-builtins.html`, `custom-elements/HTMLElement-constructor.html` |
-| [html-fragment-parsing-algorithm](https://html.spec.whatwg.org/#html-fragment-parsing-algorithm) | `dom/parser/index.ts`, `dom/parser/treebuilder.ts` | `dom/parser/html5lib-tree.test.ts`, `dom/serializer/serializer.test.ts` |
+| [html-fragment-parsing-algorithm](https://html.spec.whatwg.org/#html-fragment-parsing-algorithm) | `dom/parser/index.ts`, `dom/parser/treebuilder.ts` | `dom/parser/fragment-buffers.test.ts`, `dom/parser/html5lib-tree.test.ts`, `dom/serializer/serializer.test.ts` |
 | [html-fragment-serialisation-algorithm](https://html.spec.whatwg.org/#html-fragment-serialisation-algorithm) | `dom/serializer/index.ts` | **untested** |
 | [htmlanchorelement](https://html.spec.whatwg.org/#htmlanchorelement) | `dom/html/anchor.ts` | `compat/html/elements.test.ts` |
 | [htmlareaelement](https://html.spec.whatwg.org/#htmlareaelement) | `dom/html/anchor.ts` | `compat/html/elements.test.ts` |
@@ -678,7 +678,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 | [input-type-change](https://html.spec.whatwg.org/#input-type-change) | `dom/html/forms/HTMLInputElement.ts` | `dom/html/forms/input.test.ts`, `dom/user-event/event/beforeinput-type.test.ts`, `compat/forms/input-value.test.ts`; WPT: `html/semantics/forms/the-input-element/input-type-change-value.html`, `html/semantics/forms/the-input-element/type-change-text-to-file-to-text.html` |
 | [insert-a-character](https://html.spec.whatwg.org/#insert-a-character) | `dom/parser/treebuilder.ts` | **untested** |
 | [insert-a-comment](https://html.spec.whatwg.org/#insert-a-comment) | `dom/parser/treebuilder.ts` | **untested** |
-| [insert-a-foreign-element](https://html.spec.whatwg.org/#insert-a-foreign-element) | `dom/parser/treebuilder.ts` | **untested** |
+| [insert-a-foreign-element](https://html.spec.whatwg.org/#insert-a-foreign-element) | `dom/parser/treebuilder.ts` | `dom/parser/fragment-buffers.test.ts` |
 | [insert-an-html-element](https://html.spec.whatwg.org/#insert-an-html-element) | `dom/parser/treebuilder.ts` | **untested** |
 | [interactive-content](https://html.spec.whatwg.org/#interactive-content) | `dom/html/forms/HTMLLabelElement.ts`, `dom/html/interactive.ts` | `dom/html/forms/face-autofill.test.ts` |
 | [interactive-elements](https://html.spec.whatwg.org/#interactive-elements) | `dom/html/interactive.ts` | `dom/html/forms/face-autofill.test.ts` |
@@ -777,7 +777,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 | [rawtext-state](https://html.spec.whatwg.org/#rawtext-state) | `dom/parser/tokenizer.ts` | **untested** |
 | [rcdata-less-than-sign-state](https://html.spec.whatwg.org/#rcdata-less-than-sign-state) | `dom/parser/tokenizer.ts` | **untested** |
 | [rcdata-state](https://html.spec.whatwg.org/#rcdata-state) | `dom/parser/tokenizer.ts` | **untested** |
-| [reconstruct-the-active-formatting-elements](https://html.spec.whatwg.org/#reconstruct-the-active-formatting-elements) | `dom/parser/treebuilder.ts` | **untested** |
+| [reconstruct-the-active-formatting-elements](https://html.spec.whatwg.org/#reconstruct-the-active-formatting-elements) | `dom/parser/treebuilder.ts` | `dom/parser/fragment-buffers.test.ts` |
 | [reflecting-content-attributes-in-idl-attributes](https://html.spec.whatwg.org/#reflecting-content-attributes-in-idl-attributes) | `dom/html/HTMLElement.ts`, `dom/html/aria-reflection.ts`, `dom/html/forms/common.ts` +1 | `dom/html/reflection.wpt.test.ts`, `dom/html/wpt-html-dom.test.ts`, `compat/forms/reflection.test.ts` |
 | [rendered-text-collection-steps](https://html.spec.whatwg.org/#rendered-text-collection-steps) | `dom/html/innerText.ts` | WPT: `html/dom/elements/the-innertext-and-outertext-properties/innertext-with-white-spaces.html` |
 | [rendered-text-fragment](https://html.spec.whatwg.org/#rendered-text-fragment) | `dom/html/innerText.ts` | `dom/html/global-attributes-focus.test.ts` |
@@ -1594,7 +1594,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 
 ## CSS: selectors
 
-<https://drafts.csswg.org/selectors/> — 29 sections implemented, 14 tested, 4 by WPT only, 11 untested.
+<https://drafts.csswg.org/selectors/> — 30 sections implemented, 15 tested, 4 by WPT only, 11 untested.
 
 | Section | Implemented in | Tests |
 | --- | --- | --- |
@@ -1618,6 +1618,7 @@ harness by path or by directory; known-failing subtests are listed with reasons 
 | [scope-element](https://drafts.csswg.org/selectors/#scope-element) | `dom/selectors/compile.ts` | **untested** |
 | [scoping-root](https://drafts.csswg.org/selectors/#scoping-root) | `dom/selectors/index.ts` | **untested** |
 | [specificity-rules](https://drafts.csswg.org/selectors/#specificity-rules) | `dom/selectors/compile.ts`, `dom/selectors/internal.ts` | `dom/selectors/matching.test.ts`, `dom/selectors/parser.test.ts`; WPT: `css/selectors/has-specificity.html`, `css/selectors/selector-specificity.html` |
+| [structural-pseudos](https://drafts.csswg.org/selectors/#structural-pseudos) | `dom/selectors/state.ts` | `dom/selectors/matching.test.ts` |
 | [the-any-link-pseudo](https://drafts.csswg.org/selectors/#the-any-link-pseudo) | `dom/selectors/state.ts` | WPT: `css/selectors/invalidation/any-link-pseudo.html` |
 | [the-focus-visible-pseudo](https://drafts.csswg.org/selectors/#the-focus-visible-pseudo) | `dom/html/focus.ts` | WPT: `css/selectors/focus-visible-010.html`, `css/selectors/focus-visible-014.html` +7 |
 | [the-focus-within-pseudo](https://drafts.csswg.org/selectors/#the-focus-within-pseudo) | `dom/html/focus.ts` | `dom/html/focus.test.ts` |

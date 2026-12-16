@@ -88,6 +88,12 @@ React + testing-library (unmodified development React 19; unmount and resets unt
   matching the changes in `dom/attr-toggle`.
 - `react/text-queries`: 10 each of `getByText`, `getByLabelText`, `getByTestId` over a mounted
   200-row tree (query time only).
+- `react/text-queries-after-edit-3` and `react/text-queries-after-edit-10` change one label
+  before each timed run and look up the new text. They run 3 or 10 queries of each kind
+  on the same 200 rows.
+- `react/label-queries` looks up ten inputs by their wrapping labels and ten buttons by
+  `aria-label`. `react/attribute-queries` finds ten inputs by placeholder and ten images by
+  alt text on the same 200-row fixture.
 - `react/icon-button-queries` finds ten buttons by accessible name in a 200-row list, changing
   each button’s star/unstar label before the next lookup.
 - `react/icon-text-button-queries` finds ten text buttons with icons by accessible name in a
@@ -107,6 +113,8 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
   1,000 elements, deep-clone 1,000 rows and parse 250 rows with `innerHTML`.
 - `dom/filter-keys` escapes the same 200 filter keys across 30 list rebuilds.
 - `dom/svg-icons` builds 1,000 SVG icons, each with one group and two paths.
+- `dom/innerhtml-article` parses 250 paragraphs with links, emphasis and inline code.
+  `dom/innerhtml-svg` parses 250 SVG icons with namespaced references.
 - `dom/performance-now` reads the environment clock 100,000 times from a separate
   Node VM context, matching how React's scheduler calls it in Jest.
 - `dom/document-listeners` dispatches ten bubbling `mouseup` events from a button
@@ -117,8 +125,12 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
   interleaved text siblings remain.
 - `dom/table-append` builds 500 rows with five cells each using `insertRow()` and
   `insertCell()`. Clearing the previous rows is untimed.
+- `dom/selector-siblings` checks `:first-child`, `:last-child` and `:only-of-type` on 500 spans.
 - Warm selector queries, attribute mutation + queries, 30-level capture/bubble propagation
   (10 dispatches) and MutationObserver streaming of 50 appends.
+- `dom/stylesheet-selectors` installs 500 component rules and checks the computed display of
+  two siblings. Each iteration generates fresh class names before timing so the measurement
+  includes selector compilation and the first style reads.
 - `dom/inline-style-churn`: rewrite 11 properties on 50 connected elements.
 - `dom/inline-style-mount`: write 8 properties one at a time on 500 new elements, as React does.
 - `dom/inline-style-shorthand-mount`: same mount with Base UI's visually hidden input style.
@@ -1397,6 +1409,54 @@ custom properties, `getAllByRole` and `toBeVisible` under 1,000 rules, inline wr
   - After one benign change under 1,000 rules: `getAllByRole("button")` over 500 rows
     776 → 87 µs, `toBeVisible` on a button 100 levels deep 104 → 21 µs.
   - `dom/computed-style-mutation`: 0.237 → 0.125 ms and 0.70 → 0.18 MB allocated (9 of 9 pairs).
+
+### Parser and query buffers on Node.js (2026-12-16)
+
+The largest time savings came from checking siblings directly and reusing query results
+on unchanged trees. The edit workloads change one label before every batch. Typing into
+fields and rerendering a styled form include work outside the query engine.
+
+Node.js 26.15.0 on an Apple M4 Max. Both builds used the same workloads, with the
+library built from main (`44f6695c`) or this change. Each workload ran in ten pairs
+of fresh processes, alternating which build ran first. Times are the median of the
+process medians [min–max]. The percentage compares those medians. Memory columns show
+main → after. Allocated is estimated V8 heap allocation per timed run, excluding
+typed array backing stores. Heap is measured after two forced collections with the
+fixture still live. RSS is the process peak.
+
+| Workload | Warmups / runs | Main (µs) | After (µs) | Time change | Allocated (KiB) | Heap (MiB) | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dom/innerhtml-article` | 15 / 50 | 369.9 [348.0–383.0] | 321.6 [289.2–334.3] | -13.1% | 977.3 → 564.6 | 19.75 → 19.69 | 139.8 → 139.3 |
+| `dom/innerhtml-svg` | 15 / 50 | 474.8 [433.3–489.0] | 378.9 [343.3–402.1] | -20.2% | 1141.8 → 553.1 | 19.56 → 19.56 | 139.6 → 131.7 |
+| `dom/innerhtml-250` | 25 / 75 | 101.6 [96.2–117.0] | 106.4 [90.0–110.1] | +4.7% | 212.4 → 201.2 | 19.21 → 19.21 | 122.9 → 121.1 |
+| `dom/stylesheet-selectors` | 10 / 28 | 2004.5 [1944.7–2139.5] | 1786.9 [1685.1–1837.6] | -10.9% | 9465.9 → 4779.0 | 23.13 → 22.26 | 265.2 → 239.1 |
+| `dom/selector-siblings` | 35 / 100 | 887.8 [848.0–1147.9] | 19.1 [18.5–22.2] | -97.8% | 1.4 → 103.0 | 19.06 → 19.06 | 114.8 → 115.0 |
+| `dom/selector-siblings` | 250 / 200 | 924.8 [911.2–988.3] | 17.8 [15.7–18.5] | -98.1% | 1.1 → 1.1 | 19.07 → 19.06 | 115.9 → 115.9 |
+| `dom/selector-warm` | 50 / 200 | 18.9 [16.5–21.1] | 18.7 [16.1–19.4] | -0.9% | 73.5 → 73.5 | 19.11 → 19.12 | 117.1 → 117.7 |
+| `dom/mutation-query` | 35 / 100 | 131.1 [123.0–140.1] | 128.5 [110.7–133.2] | -2.0% | 147.5 → 76.3 | 19.20 → 19.21 | 117.0 → 117.9 |
+| `dom/role-selector-query` | 35 / 95 | 231.2 [215.0–250.5] | 215.1 [210.3–221.1] | -7.0% | 261.8 → 131.4 | 19.78 → 19.80 | 130.3 → 121.4 |
+| `react/text-queries` | 40 / 120 | 180.2 [148.3–187.5] | 13.4 [9.81–13.6] | -92.6% | 24.8 → 20.9 | 18.48 → 18.50 | 114.6 → 113.8 |
+| `react/text-queries-after-edit-3` | 40 / 120 | 109.0 [106.2–112.9] | 76.1 [67.5–85.7] | -30.2% | 52.5 → 7.3 | 18.48 → 18.52 | 120.2 → 113.3 |
+| `react/text-queries-after-edit-10` | 40 / 120 | 225.7 [212.1–239.4] | 90.9 [71.6–93.4] | -59.7% | 68.9 → 20.5 | 18.51 → 18.55 | 120.6 → 114.2 |
+| `react/attribute-queries` | 35 / 100 | 252.5 [245.9–260.2] | 6.66 [5.81–7.19] | -97.4% | 17.4 → 14.5 | 18.19 → 18.23 | 113.9 → 113.6 |
+| `react/label-queries` | 35 / 100 | 394.2 [351.8–405.1] | 6.28 [5.79–7.25] | -98.4% | 95.7 → 12.6 | 18.24 → 18.27 | 120.0 → 113.6 |
+| `react/form-10-getByRole` | 35 / 95 | 257.7 [236.8–263.6] | 259.6 [251.8–266.9] | +0.7% | 264.7 → 262.8 | 20.37 → 20.37 | 125.1 → 125.4 |
+| `react/edit-labelled-fields` | 10 / 30 | 829.2 [797.6–942.8] | 821.8 [800.2–895.3] | -0.9% | 496.8 → 497.6 | 18.63 → 18.65 | 113.1 → 113.5 |
+| `react/styled-form-rerender` | 10 / 25 | 1450.4 [1433.7–1623.1] | 1465.4 [1431.5–1502.9] | +1.0% | 1188.4 → 1186.1 | 22.08 → 20.73 | 139.4 → 126.1 |
+
+Sibling checks finish much sooner with either warmup length. Estimated allocation rises
+from 1.4 to 103 KiB per batch with 35 warmups and is 1.1 KiB on both builds with 250.
+The repeated text queries use about 4 KiB more ArrayBuffer storage after GC. The ranges
+for plain rows, warm selectors and the three form workloads overlap.
+
+To repeat a row, build both revisions and use this revision's `bench/workloads` in
+both checkouts. Run the worker in each checkout with the iteration count first and
+the warmup count second. Use `ctrl-dom` for DOM rows and `ctrl-dom-full` for React.
+
+```sh
+node --expose-gc bench/worker.ts dom/innerhtml-article ctrl-dom 50 15
+node --expose-gc bench/worker.ts react/text-queries-after-edit-10 ctrl-dom-full 120 40
+```
 
 ## Shared workers (`ctrlDom({ sharedWorkers: true })`)
 

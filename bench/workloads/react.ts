@@ -1078,9 +1078,9 @@ const jestDomMatchers: Workload = {
   },
 };
 
-const textQueries: Workload = {
-  id: "react/text-queries",
-  title: "getByText / getByLabelText / getByTestId scans (200 rows, 30 queries)",
+const textQueries = (count: number, update: boolean): Workload => ({
+  id: update ? `react/text-queries-after-edit-${count}` : "react/text-queries",
+  title: `getByText / getByLabelText / getByTestId on 200 rows (${count * 3} queries${update ? " after an edit" : ""})`,
   kind: "react",
   iterations: 30,
   warmup: 5,
@@ -1107,23 +1107,33 @@ const textQueries: Workload = {
     }
     const view = rtl.render(h(Table));
     const screen = rtl.screen;
-    const picks = Array.from({ length: 10 }, (_, k) => (k * 37 + 11) % rows);
+    const picks = Array.from({ length: count }, (_, k) => (k * 37 + 11) % rows);
+    const label = view.container.querySelector(`label[for="role-${picks[0]}"]`).firstChild;
+    let firstLabel = label.data;
     return {
+      beforeEach: update
+        ? () => {
+            firstLabel = firstLabel.startsWith("Role")
+              ? `Access for member ${picks[0]}`
+              : `Role for member ${picks[0]}`;
+            label.data = firstLabel;
+          }
+        : undefined,
       run() {
         const out: any[] = [];
         for (const i of picks) out.push(screen.getByText(`Member ${i} joined in ${2000 + (i % 25)}`));
-        for (const i of picks) out.push(screen.getByLabelText(`Role for member ${i}`));
+        for (const i of picks) out.push(screen.getByLabelText(i === picks[0] ? firstLabel : `Role for member ${i}`));
         for (const i of picks) out.push(screen.getByTestId(`member-${i}`));
         return out;
       },
       verify(out: any) {
-        eq(out.length, 30, "results");
-        for (let k = 0; k < 10; k++) {
+        eq(out.length, count * 3, "results");
+        for (let k = 0; k < count; k++) {
           const i = picks[k];
           eq(out[k].tagName, "P", "getByText element");
-          eq(out[10 + k].id, `role-${i}`, "getByLabelText element");
-          eq(out[20 + k].getAttribute("data-testid"), `member-${i}`, "getByTestId element");
-          check(out[20 + k].contains(out[k]) && out[20 + k].contains(out[10 + k]), "same row");
+          eq(out[count + k].id, `role-${i}`, "getByLabelText element");
+          eq(out[count * 2 + k].getAttribute("data-testid"), `member-${i}`, "getByTestId element");
+          check(out[count * 2 + k].contains(out[k]) && out[count * 2 + k].contains(out[count + k]), "same row");
         }
       },
       close() {
@@ -1132,7 +1142,52 @@ const textQueries: Workload = {
       },
     };
   },
-};
+});
+
+const fieldQueries = (kind: "label" | "attribute"): Workload => ({
+  id: `react/${kind}-queries`,
+  title: `20 ${kind} queries on 200 mounted rows`,
+  kind: "react",
+  iterations: 100,
+  warmup: 35,
+  setup({ React, rtl }) {
+    const h = React.createElement;
+    const rows = Array.from({ length: 200 }, (_, i) =>
+      h(
+        "div",
+        { key: i },
+        h("label", null, `Name ${i}`, h("input", { placeholder: `Type ${i}` })),
+        h("img", { alt: `Image ${i}` }),
+        h("button", { "aria-label": `Save ${i}` }),
+      ),
+    );
+    const view = rtl.render(h("section", null, rows));
+    const screen = rtl.screen;
+    const picks = Array.from({ length: 10 }, (_, k) => (k * 37 + 11) % rows.length);
+    const expected = picks.flatMap((i) => {
+      const row = view.container.firstChild.children[i];
+      return [row.querySelector("input"), row.querySelector(kind === "label" ? "button" : "img")];
+    });
+    return {
+      run() {
+        const out = [];
+        for (const i of picks) {
+          if (kind === "label") out.push(screen.getByLabelText(`Name ${i}`), screen.getByLabelText(`Save ${i}`));
+          else out.push(screen.getByPlaceholderText(`Type ${i}`), screen.getByAltText(`Image ${i}`));
+        }
+        return out;
+      },
+      verify(out: any[]) {
+        eq(out.length, expected.length, "results");
+        for (let i = 0; i < out.length; i++) check(out[i] === expected[i], `result ${i}`);
+      },
+      close() {
+        view.unmount();
+        view.container.remove();
+      },
+    };
+  },
+});
 
 const iconButtonQueries: Workload = {
   id: "react/icon-button-queries",
@@ -1520,7 +1575,11 @@ export const reactWorkloads: Workload[] = [
   filterOptions,
   gridIndices,
   groupedPicker,
-  textQueries,
+  textQueries(10, false),
+  textQueries(3, true),
+  textQueries(10, true),
+  fieldQueries("attribute"),
+  fieldQueries("label"),
   iconButtonQueries,
   iconTextButtonQueries,
   jestDomMatchers,

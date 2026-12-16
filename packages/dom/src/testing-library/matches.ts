@@ -242,7 +242,8 @@ export function resolveNormalizer(
   normalizer: NormalizerFn | undefined,
 ): NormalizerFn {
   if (!normalizer) {
-    if (trim === undefined && collapseWhitespace === undefined) return defaultNormalizer;
+    if ((trim === undefined || trim) && (collapseWhitespace === undefined || collapseWhitespace))
+      return defaultNormalizer;
     return getDefaultNormalizer({ trim, collapseWhitespace });
   }
   if (typeof trim !== "undefined" || typeof collapseWhitespace !== "undefined") {

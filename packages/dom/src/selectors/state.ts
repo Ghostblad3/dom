@@ -25,7 +25,13 @@ import {
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import { T } from "../nodes/tags.ts";
 import { attr, asciiLowercase, findAttributeByNamespace } from "../nodes/attributes.ts";
-import { nextInTree, nextSkippingChildren, shadowHostImpl } from "../nodes/traverse.ts";
+import {
+  nextElementSibling,
+  nextInTree,
+  nextSkippingChildren,
+  previousElementSibling,
+  shadowHostImpl,
+} from "../nodes/traverse.ts";
 // The <input type> table only (it imports no element classes, see above).
 import { INPUT_TYPE_NAMES, inputType } from "../html/forms/input-type.ts";
 import { $impl, $url } from "../keys.ts";
@@ -361,6 +367,22 @@ function usesValueForDirectionality(type: string): boolean {
   return false;
 }
 
+// Structural pseudo-classes only need to find the nearest qualifying sibling.
+// https://drafts.csswg.org/selectors-4/#structural-pseudos
+export function sameType(x: NodeImpl, el: NodeImpl): boolean {
+  return x.name === el.name && x.ns === el.ns;
+}
+
+function firstOfType(el: NodeImpl): boolean {
+  for (let p = el.prev; p !== null; p = p.prev) if (p.type === ELEMENT_NODE && sameType(p, el)) return false;
+  return true;
+}
+
+function lastOfType(el: NodeImpl): boolean {
+  for (let p = el.next; p !== null; p = p.next) if (p.type === ELEMENT_NODE && sameType(p, el)) return false;
+  return true;
+}
+
 // --- registry -----------------------------------------------------------------------------
 
 /**
@@ -369,6 +391,12 @@ function usesValueForDirectionality(type: string): boolean {
  * compilations (call `clearSelectorCaches()` after registering if that matters).
  */
 export const predicates: Record<string, Predicate> = {
+  "first-child": (el) => previousElementSibling(el) === null,
+  "last-child": (el) => nextElementSibling(el) === null,
+  "only-child": (el) => previousElementSibling(el) === null && nextElementSibling(el) === null,
+  "first-of-type": firstOfType,
+  "last-of-type": lastOfType,
+  "only-of-type": (el) => firstOfType(el) && lastOfType(el),
   hover,
   active,
   focus: never,

@@ -219,94 +219,55 @@ function ciMatch(src: string, pos: number, word: string): boolean {
 
 export class Tokenizer {
   // input
-  declare src: string;
-  declare pos: number;
-  declare len: number;
-  declare state: number;
+  src = "";
+  pos = 0;
+  len = 0;
+  state = S_DATA;
   /** Set by the tree builder: CDATA sections are recognized (foreign content). */
-  declare allowCDATA: boolean;
+  allowCDATA = false;
   /** Recognize processing instructions (2026 spec change; off = classic bogus comments). */
-  declare processingInstructions: boolean;
+  processingInstructions = false;
   /** Name of the last start tag emitted (for "appropriate end tag token"). */
-  declare lastStartTag: string;
+  lastStartTag = "";
 
   // current token
-  declare type: number;
-  declare pendingType: number;
+  type = TK_NONE;
+  pendingType = TK_NONE;
   /** Character token run (TK_CHARS). */
-  declare text: string;
+  text = "";
   /** The run contains raw U+0000 characters (data state / CDATA sections). */
-  declare textHasNull: boolean;
+  textHasNull = false;
   /** Tag name (lowercase), DOCTYPE name, or PI target. */
-  declare name: string;
+  name = "";
   /** Interned tag id from parser/tags.ts, or 0. */
-  declare tagId: number;
-  declare selfClosing: boolean;
-  declare attrNames: string[];
-  declare attrValues: string[];
+  tagId = 0;
+  selfClosing = false;
+  attrNames: string[] = [];
+  attrValues: string[] = [];
   /** Interned attribute id in ATTR_NAMES (0 if not interned). */
-  declare attrIds: number[];
-  declare attrCount: number;
+  attrIds: number[] = [];
+  attrCount = 0;
   /** Comment / PI data. */
-  declare data: string;
-  declare hasName: boolean;
-  declare publicId: string;
-  declare hasPublicId: boolean;
-  declare systemId: string;
-  declare hasSystemId: boolean;
-  declare forceQuirks: boolean;
+  data = "";
+  hasName = false;
+  publicId = "";
+  hasPublicId = false;
+  systemId = "";
+  hasSystemId = false;
+  forceQuirks = false;
 
   // scratch
-  declare textStart: number;
-  declare textBuf: string;
-  declare tagStart: number;
-  declare nameStart: number;
-  declare nameHash: number;
-  declare nameFix: boolean;
-  declare isEndTag: boolean;
-  declare valueStart: number;
-  declare valueBuf: string;
-  declare dropAttr: boolean;
-  declare tempBuf: string;
-
-  constructor() {
-    this.src = "";
-    this.pos = 0;
-    this.len = 0;
-    this.state = S_DATA;
-    this.allowCDATA = false;
-    this.processingInstructions = false;
-    this.lastStartTag = "";
-    this.type = TK_NONE;
-    this.pendingType = TK_NONE;
-    this.text = "";
-    this.textHasNull = false;
-    this.name = "";
-    this.tagId = 0;
-    this.selfClosing = false;
-    this.attrNames = [];
-    this.attrValues = [];
-    this.attrIds = [];
-    this.attrCount = 0;
-    this.data = "";
-    this.hasName = false;
-    this.publicId = "";
-    this.hasPublicId = false;
-    this.systemId = "";
-    this.hasSystemId = false;
-    this.forceQuirks = false;
-    this.textStart = -1;
-    this.textBuf = "";
-    this.tagStart = 0;
-    this.nameStart = 0;
-    this.nameHash = 0;
-    this.nameFix = false;
-    this.isEndTag = false;
-    this.valueStart = -1;
-    this.valueBuf = "";
-    this.dropAttr = false;
-    this.tempBuf = "";
-  }
+  textStart = -1;
+  textBuf = "";
+  tagStart = 0;
+  nameStart = 0;
+  nameHash = 0;
+  nameFix = false;
+  isEndTag = false;
+  valueStart = -1;
+  valueBuf = "";
+  dropAttr = false;
+  tempBuf = "";
 
   /** Start tokenizing `input` (newlines are normalized here). */
   reset(input: string): void {
@@ -328,6 +289,11 @@ export class Tokenizer {
   /** Drop references to the input and token strings. */
   release(): void {
     this.src = "";
+    this.lastStartTag = "";
+    this.name = "";
+    this.publicId = "";
+    this.systemId = "";
+    this.tempBuf = "";
     this.text = "";
     this.data = "";
     this.textBuf = "";
@@ -486,24 +452,16 @@ export class Tokenizer {
     }
     const names = this.attrNames;
     const count = this.attrCount;
-    if (count !== 0) {
-      for (let i = 0; i < count; i++) {
-        if (names[i] === name) {
-          this.dropAttr = true;
-          return;
-        }
+    for (let i = 0; i < count; i++) {
+      if (names[i] === name) {
+        this.dropAttr = true;
+        return;
       }
     }
     this.dropAttr = false;
-    if (count < names.length) {
-      names[count] = name;
-      this.attrValues[count] = "";
-      this.attrIds[count] = attrId;
-    } else {
-      names.push(name);
-      this.attrValues.push("");
-      this.attrIds.push(attrId);
-    }
+    names[count] = name;
+    this.attrValues[count] = "";
+    this.attrIds[count] = attrId;
     this.attrCount = count + 1;
   }
 

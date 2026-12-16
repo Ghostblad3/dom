@@ -19,6 +19,7 @@
  */
 import { describe, expect, test } from "vitest";
 import { parseSelectorList, tokenize, SelectorParser } from "../../src/selectors/parser.ts";
+import { serializeSelector } from "../../src/selectors/internal.ts";
 import {
   TK_IDENT,
   TK_HASH,
@@ -229,6 +230,14 @@ describe("grammar — https://drafts.csswg.org/selectors-4/#grammar", () => {
     const p = new SelectorParser(":foo");
     expect(p.parseSelectorList()).toBeNull();
     expect(p.error).toMatch(/unknown pseudo-class/);
+  });
+
+  test("standalone parsers keep their tokens and trees across other parses", () => {
+    const parser = new SelectorParser("h2:lang(fr)");
+    const list = parser.parseSelectorList()!;
+    expect(serializeSelector("span:lang(en)")).toBe("span:lang(en)");
+    expect(parser.toks[0].value).toBe("h2");
+    expect(serializeSelectorList(list)).toBe("h2:lang(fr)");
   });
 
   test("forgiving lists keep dropped items' text for serialization (https://drafts.csswg.org/selectors-4/#forgiving-selector)", () => {

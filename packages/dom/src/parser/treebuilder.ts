@@ -248,68 +248,47 @@ function removeNulls(s: string): string {
   return s.indexOf("\0") < 0 ? s : s.replaceAll("\0", "");
 }
 
+/** The sink consumes only the first attrCount entries before the next token. */
+export interface TokenAttributes {
+  attrNames: string[];
+  attrValues: string[];
+  attrIds?: number[];
+  attrCount: number;
+}
+
 /**
- * The DOM side of the parser. Every method has a do-nothing default so subclasses override
- * only what they need. Handles are allocated by the sink, sequentially from 0 per parse;
- * `parent === -1` in an insertion location means "the parent of `ref`" (foster parenting before
- * a table whose parent the builder does not track).
+ * Handles are allocated sequentially from 0 per parse. A parent of -1 means the
+ * parent of ref (foster parenting before a table whose parent the builder does not track).
  */
-export class TreeSink {
-  /**
-   * Create an element in the node document of `parent` (or of `ref`'s parent when parent is
-   * -1). `attrNs` holds ANS_* codes when `hasNs` (foreign elements), in which case `names`
-   * are local names.
-   */
-  /* oxlint-disable no-unused-vars -- no-op defaults: the parameters document the sink interface */
-  createElement(
+export interface TreeSink {
+  /** Create and optionally insert in one call. Implied tags have no attributes. */
+  createHtmlElement(
     name: string,
-    ns: number,
+    tag: number,
     parent: number,
     ref: number,
-    names: string[],
-    values: string[],
-    attrNs: number[],
-    count: number,
-    hasNs: boolean,
-  ): number {
-    return -1;
-  }
-  /** Fused fast path for creating and inserting an HTML element in one sink call. */
-  createAndInsertHtmlElement(
-    name: string,
-    _tag: number,
-    parent: number,
-    ref: number,
-    names: string[],
-    values: string[],
-    _attrIds: number[],
-    count: number,
-  ): number {
-    const h = this.createElement(name, NS_HTML, parent, ref, names, values, EMPTY_ATTR_NS, count, false);
-    this.insert(parent, ref, h);
-    return h;
-  }
+    attrs: TokenAttributes | null,
+    insert: boolean,
+  ): number;
+  /** The token's attrIds now hold ANS_* codes and attrNames are local names. */
+  insertForeignElement(name: string, ns: number, parent: number, ref: number, tok: Tokenizer, hasNs: boolean): number;
   /** Insert (or move) `child` into `parent` before `ref` (-1 = append). */
-  insert(parent: number, ref: number, child: number): void {}
+  insert(parent: number, ref: number, child: number): void;
   /** Insert text before `ref` (or append), merging with an adjacent previous Text node. */
-  insertText(parent: number, ref: number, text: string): void {}
-  insertComment(parent: number, ref: number, data: string): void {}
-  insertProcessingInstruction(parent: number, ref: number, target: string, data: string): void {}
+  insertText(parent: number, ref: number, text: string): void;
+  insertComment(parent: number, ref: number, data: string): void;
+  insertProcessingInstruction(parent: number, ref: number, target: string, data: string): void;
   /** Append a doctype to the document handle. */
-  insertDoctype(doc: number, name: string, publicId: string, systemId: string): void {}
+  insertDoctype(doc: number, name: string, publicId: string, systemId: string): void;
   /** Detach `child` from its parent, if any. */
-  remove(child: number): void {}
-  hasParent(node: number): boolean {
-    return false;
-  }
+  remove(child: number): void;
+  hasParent(node: number): boolean;
   /** Move all children of `from` to the end of `to`. */
-  reparentChildren(from: number, to: number): void {}
+  reparentChildren(from: number, to: number): void;
   /** Add the given attributes to `node` where it does not already have them. */
-  addMissingAttributes(node: number, names: string[], values: string[], count: number): void {}
+  addMissingAttributes(node: number, names: string[], values: string[], count: number): void;
   /** Handle of a template element's contents fragment (allocates a handle). */
-  templateContents(template: number): number {
-    return template;
-  }
+  templateContents(template: number): number;
   /**
    * Attach a declarative shadow root to `host`; returns the shadow root's handle or -1 if
    * that is not possible (the template is then inserted as a normal template element).
@@ -321,137 +300,78 @@ export class TreeSink {
     serializable: boolean,
     slotAssignment: string,
     clonable: boolean,
-  ): number {
-    return -1;
-  }
+  ): number;
   /** https://html.spec.whatwg.org/#create-an-element-for-the-token form owner association. */
-  associateForm(element: number, form: number): void {}
-  setDocumentMode(mode: number): void {}
-  /* oxlint-enable no-unused-vars */
+  associateForm(element: number, form: number): void;
+  setDocumentMode(mode: number): void;
 }
 
-const EMPTY_ATTR_NS: number[] = [];
-
-/** Per-parse options. */
-export class ParseOptions {
-  declare scripting: boolean;
-  declare allowDeclarativeShadowRoots: boolean;
-  declare processingInstructions: boolean;
-  /** iframe srcdoc documents are never put in quirks mode. */
-  declare iframeSrcdoc: boolean;
-  constructor() {
-    this.scripting = false;
-    this.allowDeclarativeShadowRoots = false;
-    this.processingInstructions = false;
-    this.iframeSrcdoc = false;
-  }
+/** Options for the HTML parser entry points. */
+export interface HTMLParseOptions {
+  /** Scripting flag (affects <noscript>). Default false: like jsdom, scripts never run here. */
+  scripting?: boolean;
+  /** Declarative shadow roots (`<template shadowrootmode>`): setHTMLUnsafe / parseHTMLUnsafe. */
+  allowDeclarativeShadowRoots?: boolean;
+  /** Parse `<?target data?>` as processing instructions (2026 HTML change; default off). */
+  processingInstructions?: boolean;
 }
 
-export class TreeBuilder {
-  declare sink: TreeSink;
-  declare tok: Tokenizer;
+// Snapshot the start tag's attributes, since reconstruction can happen after
+// the tokenizer has overwritten them. Only the first attrCount entries are live.
+class FormattingEntry implements TokenAttributes {
+  handle = -1;
+  attrCount = 0;
+  attrNames: string[] = [];
+  attrValues: string[] = [];
+}
+
+export class TreeBuilder<Sink extends TreeSink> {
+  readonly sink: Sink;
+  tok = new Tokenizer();
 
   // per-handle element facts (reusable typed arrays; grown on demand, never reallocated per parse)
-  declare hNs: Uint8Array;
-  declare hTag: Uint16Array;
-  declare hName: string[];
-  declare hIP: Uint8Array;
-  declare hContents: Int32Array;
+  hNs = new Uint8Array(512);
+  hTag = new Uint16Array(512);
+  hName: string[] = [];
+  hIP = new Uint8Array(512);
+  hContents = new Int32Array(512);
 
-  declare stack: number[];
-  declare afe: number[];
-  declare afeTok: number[];
-  // token pool for active formatting elements
-  declare ptName: string[];
-  declare ptId: number[];
-  declare ptAttrStart: number[];
-  declare ptAttrCount: number[];
-  declare poolNames: string[];
-  declare poolValues: string[];
+  stack: number[] = [];
+  // The suffix past afeSize is scratch space for the next formatting tags.
+  private afe: FormattingEntry[] = [];
+  private afeSize = 0;
 
-  declare templateModes: number[];
-  declare mode: number;
-  declare originalMode: number;
-  declare docHandle: number;
-  declare headElement: number;
-  declare formElement: number;
-  declare fragmentContext: number;
-  declare framesetOk: boolean;
-  declare fosterParenting: boolean;
-  declare seenP: boolean;
-  declare documentMode: number;
-  declare scripting: boolean;
-  declare allowDSD: boolean;
-  declare iframeSrcdoc: boolean;
-  declare stopped: boolean;
-  declare skipNewline: boolean;
-  declare reprocess: boolean;
+  templateModes: number[] = [];
+  mode = M_INITIAL;
+  originalMode = M_INITIAL;
+  docHandle = -1;
+  headElement = -1;
+  formElement = -1;
+  fragmentContext = -1;
+  framesetOk = true;
+  fosterParenting = false;
+  seenP = false;
+  documentMode = MODE_NO_QUIRKS;
+  scripting = false;
+  allowDSD = false;
+  stopped = false;
+  skipNewline = false;
+  reprocess = false;
 
   /** Current token type (may be rewritten, e.g. </br> → <br>). */
-  declare ttype: number;
-  declare chars: string;
-  declare cpos: number;
-  declare charsHasNull: boolean;
-  declare pendingTableText: string;
-  declare pendingTableNonWs: boolean;
+  ttype = 0;
+  chars = "";
+  cpos = 0;
+  charsHasNull = false;
+  pendingTableText = "";
+  pendingTableNonWs = false;
 
   // insertion location scratch
-  declare locParent: number;
-  declare locRef: number;
-  // foreign attribute scratch
-  declare fNames: string[];
-  declare fValues: string[];
-  declare fNs: number[];
-  declare emptyStrings: string[];
-  declare emptyNumbers: number[];
+  locParent = -1;
+  locRef = -1;
 
-  constructor(sink: TreeSink) {
+  constructor(sink: Sink) {
     this.sink = sink;
-    this.tok = new Tokenizer();
-    this.hNs = new Uint8Array(512);
-    this.hTag = new Uint16Array(512);
-    this.hName = [];
-    this.hIP = new Uint8Array(512);
-    this.hContents = new Int32Array(512);
-    this.stack = [];
-    this.afe = [];
-    this.afeTok = [];
-    this.ptName = [];
-    this.ptId = [];
-    this.ptAttrStart = [];
-    this.ptAttrCount = [];
-    this.poolNames = [];
-    this.poolValues = [];
-    this.templateModes = [];
-    this.mode = M_INITIAL;
-    this.originalMode = M_INITIAL;
-    this.docHandle = -1;
-    this.headElement = -1;
-    this.formElement = -1;
-    this.fragmentContext = -1;
-    this.framesetOk = true;
-    this.fosterParenting = false;
-    this.seenP = false;
-    this.documentMode = MODE_NO_QUIRKS;
-    this.scripting = false;
-    this.allowDSD = false;
-    this.iframeSrcdoc = false;
-    this.stopped = false;
-    this.skipNewline = false;
-    this.reprocess = false;
-    this.ttype = 0;
-    this.chars = "";
-    this.cpos = 0;
-    this.charsHasNull = false;
-    this.pendingTableText = "";
-    this.pendingTableNonWs = false;
-    this.locParent = -1;
-    this.locRef = -1;
-    this.fNames = [];
-    this.fValues = [];
-    this.fNs = [];
-    this.emptyStrings = [];
-    this.emptyNumbers = [];
   }
 
   private growHandles(needed: number): void {
@@ -471,18 +391,7 @@ export class TreeBuilder {
     this.hContents = contents;
   }
 
-  private resetState(options: ParseOptions): void {
-    if (this.hName.length !== 0) this.hName.length = 0;
-    this.stack.length = 0;
-    this.afe.length = 0;
-    this.afeTok.length = 0;
-    this.ptName.length = 0;
-    this.ptId.length = 0;
-    this.ptAttrStart.length = 0;
-    this.ptAttrCount.length = 0;
-    this.poolNames.length = 0;
-    this.poolValues.length = 0;
-    this.templateModes.length = 0;
+  private resetState(options?: HTMLParseOptions): void {
     this.mode = M_INITIAL;
     this.originalMode = M_INITIAL;
     this.docHandle = -1;
@@ -493,31 +402,19 @@ export class TreeBuilder {
     this.fosterParenting = false;
     this.seenP = false;
     this.documentMode = MODE_NO_QUIRKS;
-    this.scripting = options.scripting;
-    this.allowDSD = options.allowDeclarativeShadowRoots;
-    this.iframeSrcdoc = options.iframeSrcdoc;
+    this.scripting = options?.scripting === true;
+    this.allowDSD = options?.allowDeclarativeShadowRoots === true;
     this.stopped = false;
     this.skipNewline = false;
-    this.pendingTableText = "";
     this.pendingTableNonWs = false;
-    this.tok.processingInstructions = options.processingInstructions;
-  }
-
-  /** Record facts for a handle the sink created outside the builder (document, fragment, context). */
-  setMeta(h: number, ns: number, tag: number, name: string, ip: boolean): void {
-    if (h >= this.hNs.length) this.growHandles(h + 1);
-    this.hNs[h] = ns;
-    this.hTag[h] = tag;
-    if (tag === 0 || ns !== NS_HTML) this.hName[h] = name;
-    this.hIP[h] = ip ? 1 : 0;
-    this.hContents[h] = -1;
+    this.tok.processingInstructions = options?.processingInstructions === true;
   }
 
   /** https://html.spec.whatwg.org/#parsing — parse a whole document into handle `doc`. */
-  parseDocument(input: string, doc: number, options: ParseOptions): void {
+  parseDocument(input: string, doc: number, options?: HTMLParseOptions): void {
     this.resetState(options);
     this.docHandle = doc;
-    this.setMeta(doc, NS_HTML, 0, "#document", false);
+    this.recordElement(doc, NS_HTML, 0, "#document");
     this.tok.reset(input);
     this.run();
   }
@@ -537,12 +434,13 @@ export class TreeBuilder {
     contextEncoding: string,
     form: number,
     documentMode: number,
-    options: ParseOptions,
+    options?: HTMLParseOptions,
   ): void {
     this.resetState(options);
     this.documentMode = documentMode;
-    this.setMeta(root, NS_HTML, T.T_HTML, "html", false);
-    this.setContextMeta(context, contextName, contextNs, contextEncoding);
+    this.recordElement(root, NS_HTML, T.T_HTML, "html");
+    if (contextNs === NS_HTML) this.recordElement(context, NS_HTML, parserTagId(contextName), contextName);
+    else this.recordForeignElement(context, contextNs, contextName, contextEncoding);
     this.fragmentContext = context;
     this.tok.reset(input);
     // Tokenizer state from the context element.
@@ -565,17 +463,8 @@ export class TreeBuilder {
     this.run();
   }
 
-  private setContextMeta(h: number, name: string, ns: number, encoding: string): void {
-    if (ns === NS_HTML) {
-      this.setMeta(h, ns, parserTagId(name), name, false);
-    } else {
-      this.setMeta(h, ns, 0, name, false);
-      this.setForeignFacts(h, ns, name, encoding);
-    }
-  }
-
   /** Foreign special ids and HTML integration points. */
-  private setForeignFacts(h: number, ns: number, name: string, encoding: string): void {
+  private recordForeignElement(h: number, ns: number, name: string, encoding: string): void {
     let tag = 0;
     let ip = false;
     if (ns === NS_MATHML) {
@@ -595,8 +484,8 @@ export class TreeBuilder {
       else if (name === "title") tag = T.F_SVG_TITLE;
       ip = tag !== 0;
     }
-    this.hTag[h] = tag;
-    this.hIP[h] = ip ? 1 : 0;
+    this.recordElement(h, ns, tag, name);
+    if (ip) this.hIP[h] = 1;
   }
 
   // --- main loop -------------------------------------------------------------------------
@@ -627,16 +516,18 @@ export class TreeBuilder {
       const stack = this.stack;
       tok.allowCDATA = stack.length !== 0 && this.hNs[this.adjustedCurrentNode()] !== NS_HTML;
     }
-    // https://html.spec.whatwg.org/#stop-parsing: pop all the nodes off the stack.
+  }
+
+  /** Called from finally, even if a sink or a children-changed hook threw. */
+  release(): void {
+    // https://html.spec.whatwg.org/#stop-parsing — pop all the open elements.
     this.stack.length = 0;
-    // The builder is reused: do not keep the handle arrays one very large document grew.
-    if (this.hNs.length > 16384) {
-      this.hNs = new Uint8Array(512);
-      this.hTag = new Uint16Array(512);
-      this.hIP = new Uint8Array(512);
-      this.hContents = new Int32Array(512);
-    }
-    tok.release();
+    this.templateModes.length = 0;
+    // A single attribute or unknown tag can be a slice of the entire input.
+    this.hName.length = 0;
+    this.afe.length = 0;
+    this.afeSize = 0;
+    this.tok.release();
     this.chars = "";
     this.pendingTableText = "";
   }
@@ -1014,28 +905,20 @@ export class TreeBuilder {
     if (tag === 0 || ns !== NS_HTML) this.hName[h] = name;
   }
 
-  /**
-   * https://html.spec.whatwg.org/#create-an-element-for-the-token in the HTML namespace,
-   * with the attributes of the current token (or none), intended parent = locParent/locRef.
-   */
-  private createHtmlElement(name: string, tag: number, withAttrs: boolean): number {
+  /** https://html.spec.whatwg.org/#insert-an-html-element for the current or an implied start tag. */
+  private insertHtmlElement(impliedTag = 0): number {
+    const stack = this.stack;
     const tok = this.tok;
-    const h = this.sink.createElement(
-      name,
-      NS_HTML,
-      this.locParent,
-      this.locRef,
-      withAttrs ? tok.attrNames : this.emptyStrings,
-      withAttrs ? tok.attrValues : this.emptyStrings,
-      this.emptyNumbers,
-      withAttrs ? tok.attrCount : 0,
-      false,
-    );
-    this.finishHtmlElement(h, name, tag, withAttrs);
-    return h;
-  }
-
-  private finishHtmlElement(h: number, name: string, tag: number, withAttrs: boolean): void {
+    const tag = impliedTag || tok.tagId;
+    const name = impliedTag ? T.TAG_NAMES[tag] : tok.name;
+    let parent = stack[stack.length - 1];
+    let ref = -1;
+    if (this.fosterParenting || this.hTag[parent] === T.T_TEMPLATE) {
+      this.appropriatePlace(-1);
+      parent = this.locParent;
+      ref = this.locRef;
+    }
+    const h = this.sink.createHtmlElement(name, tag, parent, ref, impliedTag ? null : tok, true);
     this.recordElement(h, NS_HTML, tag, name);
     if (tag === T.T_P) this.seenP = true;
     else if (tag === T.T_TEMPLATE) this.hContents[h] = this.sink.templateContents(h);
@@ -1047,77 +930,21 @@ export class TreeBuilder {
       this.fragmentContext < 0 &&
       !this.parsingTemplateContents()
     ) {
-      if ((props[tag] & B_LISTED) === 0 || !withAttrs || !this.tokenHasAttr("form")) this.sink.associateForm(h, form);
+      if ((props[tag] & B_LISTED) === 0 || impliedTag !== 0 || !this.tokenHasAttr("form"))
+        this.sink.associateForm(h, form);
     }
+    stack.push(h);
+    return h;
   }
 
   private tokenHasAttr(name: string): boolean {
-    const tok = this.tok;
-    for (let i = 0; i < tok.attrCount; i++) if (tok.attrNames[i] === name) return true;
-    return false;
+    return this.tokenAttr(name) !== null;
   }
 
   private tokenAttr(name: string): string | null {
     const tok = this.tok;
     for (let i = 0; i < tok.attrCount; i++) if (tok.attrNames[i] === name) return tok.attrValues[i];
     return null;
-  }
-
-  /** https://html.spec.whatwg.org/#insert-an-html-element for the current token. */
-  private insertHtmlElement(): number {
-    const stack = this.stack;
-    let parent: number;
-    let ref: number;
-    if (!this.fosterParenting && stack.length !== 0 && this.hTag[stack[stack.length - 1]] !== T.T_TEMPLATE) {
-      parent = stack[stack.length - 1];
-      ref = -1;
-    } else {
-      this.appropriatePlace(-1);
-      parent = this.locParent;
-      ref = this.locRef;
-    }
-    const tok = this.tok;
-    const h = this.sink.createAndInsertHtmlElement(
-      tok.name,
-      tok.tagId,
-      parent,
-      ref,
-      tok.attrNames,
-      tok.attrValues,
-      tok.attrIds,
-      tok.attrCount,
-    );
-    this.finishHtmlElement(h, tok.name, tok.tagId, true);
-    stack.push(h);
-    return h;
-  }
-
-  /** Insert an HTML element for a start tag token with this name and no attributes. */
-  private insertHtmlElementNamed(name: string, tag: number): number {
-    const stack = this.stack;
-    let parent: number;
-    let ref: number;
-    if (!this.fosterParenting && stack.length !== 0 && this.hTag[stack[stack.length - 1]] !== T.T_TEMPLATE) {
-      parent = stack[stack.length - 1];
-      ref = -1;
-    } else {
-      this.appropriatePlace(-1);
-      parent = this.locParent;
-      ref = this.locRef;
-    }
-    const h = this.sink.createAndInsertHtmlElement(
-      name,
-      tag,
-      parent,
-      ref,
-      this.emptyStrings,
-      this.emptyStrings,
-      this.emptyNumbers,
-      0,
-    );
-    this.finishHtmlElement(h, name, tag, false);
-    stack.push(h);
-    return h;
   }
 
   private insertVoidHtmlElement(): void {
@@ -1134,16 +961,16 @@ export class TreeBuilder {
       if (adjusted !== undefined) name = adjusted;
     }
     // Attributes: MathML / SVG case fixes and foreign (namespaced) attributes.
-    const names = this.fNames;
-    const values = this.fValues;
-    const nss = this.fNs;
-    names.length = 0;
-    values.length = 0;
-    nss.length = 0;
+    // This consumes the token. The sink needs adjusted names and namespace
+    // codes in place of the tokenizer's HTML attribute IDs.
+    const names = tok.attrNames;
+    const values = tok.attrValues;
+    const nss = tok.attrIds;
+    let hasNs = false;
     let encoding = "";
     for (let i = 0; i < tok.attrCount; i++) {
-      let an = tok.attrNames[i];
-      const av = tok.attrValues[i];
+      let an = names[i];
+      const av = values[i];
       let ans = ANS_NONE;
       if (ns === NS_MATHML) {
         if (an === "definitionurl") an = "definitionURL";
@@ -1175,48 +1002,33 @@ export class TreeBuilder {
           an = "xlink";
         }
       }
-      names.push(an);
-      values.push(av);
-      nss.push(ans);
+      names[i] = an;
+      nss[i] = ans;
+      if (ans !== ANS_NONE) hasNs = true;
     }
     this.appropriatePlace(-1);
-    const h = this.sink.createElement(name, ns, this.locParent, this.locRef, names, values, nss, names.length, true);
-    this.recordElement(h, ns, 0, name);
-    this.setForeignFacts(h, ns, name, encoding);
-    this.sink.insert(this.locParent, this.locRef, h);
+    const h = this.sink.insertForeignElement(name, ns, this.locParent, this.locRef, tok, hasNs);
+    this.recordForeignElement(h, ns, name, encoding);
     this.stack.push(h);
     return h;
   }
 
   // --- active formatting elements -------------------------------------------------------------
 
-  private storeToken(): number {
-    const tok = this.tok;
-    const index = this.ptName.length;
-    this.ptName.push(tok.name);
-    this.ptId.push(tok.tagId);
-    this.ptAttrStart.push(this.poolNames.length);
-    this.ptAttrCount.push(tok.attrCount);
-    for (let i = 0; i < tok.attrCount; i++) {
-      this.poolNames.push(tok.attrNames[i]);
-      this.poolValues.push(tok.attrValues[i]);
-    }
-    return index;
+  private nextFormattingEntry(): FormattingEntry {
+    return (this.afe[this.afeSize++] ??= new FormattingEntry());
   }
 
   /** Same tag name and attributes (order-insensitive) as the current token? */
-  private sameAsToken(t: number): boolean {
+  private sameAsToken(entry: FormattingEntry): boolean {
     const tok = this.tok;
-    if (this.ptName[t] !== tok.name) return false;
-    const count = this.ptAttrCount[t];
-    if (count !== tok.attrCount) return false;
-    const start = this.ptAttrStart[t];
-    for (let i = 0; i < count; i++) {
-      const n = this.poolNames[start + i];
+    if (this.hTag[entry.handle] !== tok.tagId || entry.attrCount !== tok.attrCount) return false;
+    for (let i = 0; i < entry.attrCount; i++) {
+      const n = entry.attrNames[i];
       let found = false;
-      for (let j = 0; j < count; j++) {
+      for (let j = 0; j < entry.attrCount; j++) {
         if (tok.attrNames[j] === n) {
-          found = tok.attrValues[j] === this.poolValues[start + i];
+          found = tok.attrValues[j] === entry.attrValues[i];
           break;
         }
       }
@@ -1227,70 +1039,59 @@ export class TreeBuilder {
 
   /** https://html.spec.whatwg.org/#push-onto-the-list-of-active-formatting-elements */
   private pushFormatting(h: number): void {
-    const afe = this.afe;
     let count = 0;
     let earliest = -1;
-    for (let i = afe.length - 1; i >= 0; i--) {
-      if (afe[i] === -1) break;
-      if (this.sameAsToken(this.afeTok[i])) {
+    for (let i = this.afeSize - 1; i >= 0; i--) {
+      const entry = this.afe[i];
+      if (entry.handle === -1) break;
+      if (this.sameAsToken(entry)) {
         count++;
         earliest = i;
       }
     }
     if (count >= 3) this.afeRemove(earliest);
-    afe.push(h);
-    this.afeTok.push(this.storeToken());
+    const entry = this.nextFormattingEntry();
+    const tok = this.tok;
+    entry.handle = h;
+    entry.attrCount = tok.attrCount;
+    for (let i = 0; i < tok.attrCount; i++) {
+      entry.attrNames[i] = tok.attrNames[i];
+      entry.attrValues[i] = tok.attrValues[i];
+    }
   }
 
-  /** Remove entry `i` of the list of active formatting elements. */
+  /** Keep the removed entry in the first free slot, usually already the last one. */
   private afeRemove(i: number): void {
-    this.afe.splice(i, 1);
-    this.afeTok.splice(i, 1);
+    const last = --this.afeSize;
+    if (i === last) return;
+    const afe = this.afe;
+    const removed = afe[i];
+    for (; i < last; i++) afe[i] = afe[i + 1];
+    afe[last] = removed;
   }
 
   private insertMarker(): void {
-    this.afe.push(-1);
-    this.afeTok.push(-1);
+    this.nextFormattingEntry().handle = -1;
   }
 
   /** https://html.spec.whatwg.org/#clear-the-list-of-active-formatting-elements-up-to-the-last-marker */
   private clearToLastMarker(): void {
-    const afe = this.afe;
-    while (afe.length !== 0) {
-      this.afeTok.pop();
-      if ((afe.pop() as number) === -1) return;
+    while (this.afeSize !== 0) {
+      if (this.afe[--this.afeSize].handle === -1) return;
     }
   }
 
   private afeIndexOf(h: number): number {
-    const afe = this.afe;
-    for (let i = afe.length - 1; i >= 0; i--) if (afe[i] === h) return i;
+    for (let i = this.afeSize - 1; i >= 0; i--) if (this.afe[i].handle === h) return i;
     return -1;
   }
 
-  /** Create an element for a stored formatting token (no insertion). */
-  private createFromStored(t: number): number {
-    const start = this.ptAttrStart[t];
-    const count = this.ptAttrCount[t];
-    let names = this.emptyStrings;
-    let values = this.emptyStrings;
-    if (count !== 0) {
-      names = this.poolNames.slice(start, start + count);
-      values = this.poolValues.slice(start, start + count);
-    }
-    const name = this.ptName[t];
-    const tag = this.ptId[t];
-    const h = this.sink.createElement(
-      name,
-      NS_HTML,
-      this.locParent,
-      this.locRef,
-      names,
-      values,
-      this.emptyNumbers,
-      count,
-      false,
-    );
+  /** Create an element for a stored formatting token. */
+  private createFromStored(entry: FormattingEntry, insert = false): number {
+    // All formatting elements have interned HTML tag names.
+    const tag = this.hTag[entry.handle];
+    const name = T.TAG_NAMES[tag];
+    const h = this.sink.createHtmlElement(name, tag, this.locParent, this.locRef, entry, insert);
     this.recordElement(h, NS_HTML, tag, name);
     return h;
   }
@@ -1298,25 +1099,24 @@ export class TreeBuilder {
   /** https://html.spec.whatwg.org/#reconstruct-the-active-formatting-elements */
   private reconstructFormatting(): void {
     const afe = this.afe;
-    const n = afe.length;
+    const n = this.afeSize;
     if (n === 0) return;
-    let e = afe[n - 1];
+    let e = afe[n - 1].handle;
     if (e === -1 || this.stackIndexOf(e) >= 0) return;
     let i = n - 1;
     while (i > 0) {
       i--;
-      e = afe[i];
+      e = afe[i].handle;
       if (e === -1 || this.stackIndexOf(e) >= 0) {
         i++;
         break;
       }
     }
-    for (; i < afe.length; i++) {
+    for (; i < n; i++) {
       this.appropriatePlace(-1);
-      const h = this.createFromStored(this.afeTok[i]);
-      this.sink.insert(this.locParent, this.locRef, h);
+      const h = this.createFromStored(afe[i], true);
       this.stack.push(h);
-      afe[i] = h;
+      afe[i].handle = h;
     }
   }
 
@@ -1331,8 +1131,8 @@ export class TreeBuilder {
     }
     for (let outer = 0; outer < 8; outer++) {
       let fi = -1;
-      for (let i = afe.length - 1; i >= 0; i--) {
-        const e = afe[i];
+      for (let i = this.afeSize - 1; i >= 0; i--) {
+        const e = afe[i].handle;
         if (e === -1) break;
         if (this.isHtmlNamedAsToken(e)) {
           fi = i;
@@ -1343,7 +1143,7 @@ export class TreeBuilder {
         this.anyOtherEndTagInBody();
         return;
       }
-      const fe = afe[fi];
+      const fe = afe[fi].handle;
       // (fi is re-resolved after the inner loop, which can remove list entries.)
       const si = this.stackIndexOf(fe);
       if (si < 0) {
@@ -1387,8 +1187,8 @@ export class TreeBuilder {
         }
         this.locParent = commonAncestor;
         this.locRef = -1;
-        const created = this.createFromStored(this.afeTok[ai]);
-        afe[ai] = created;
+        const created = this.createFromStored(afe[ai]);
+        afe[ai].handle = created;
         stack[nodeIndex] = created;
         node = created;
         if (lastNode === fb) bookmark = ai + 1;
@@ -1400,14 +1200,17 @@ export class TreeBuilder {
       fi = this.afeIndexOf(fe);
       this.locParent = fb;
       this.locRef = -1;
-      const feTok = this.afeTok[fi];
+      const feTok = afe[fi];
       const newElement = this.createFromStored(feTok);
       this.sink.reparentChildren(fb, newElement);
       this.sink.insert(fb, -1, newElement);
+      // Move the token and its attributes to the bookmark with the replacement handle.
       this.afeRemove(fi);
       if (fi < bookmark) bookmark--;
-      afe.splice(bookmark, 0, newElement);
-      this.afeTok.splice(bookmark, 0, feTok);
+      for (let i = this.afeSize; i > bookmark; i--) afe[i] = afe[i - 1];
+      this.afeSize++;
+      feTok.handle = newElement;
+      afe[bookmark] = feTok;
       stack.splice(this.stackIndexOf(fe), 1);
       stack.splice(this.stackIndexOf(fb) + 1, 0, newElement);
     }
@@ -1463,15 +1266,13 @@ export class TreeBuilder {
         return;
       case TK_DOCTYPE: {
         this.sink.insertDoctype(this.docHandle, tok.hasName ? tok.name : "", tok.publicId, tok.systemId);
-        if (!this.iframeSrcdoc) {
-          const m = this.doctypeMode();
-          if (m !== MODE_NO_QUIRKS) this.setDocumentMode(m);
-        }
+        const m = this.doctypeMode();
+        if (m !== MODE_NO_QUIRKS) this.setDocumentMode(m);
         this.mode = M_BEFORE_HTML;
         return;
       }
     }
-    if (!this.iframeSrcdoc) this.setDocumentMode(MODE_QUIRKS);
+    this.setDocumentMode(MODE_QUIRKS);
     this.mode = M_BEFORE_HTML;
     this.reprocess = true;
   }
@@ -1540,10 +1341,8 @@ export class TreeBuilder {
     }
     // An html start tag creates the element; anything else creates one without attributes and
     // is reprocessed.
-    this.locParent = this.docHandle;
-    this.locRef = -1;
-    const h = this.createHtmlElement("html", T.T_HTML, fromToken);
-    this.sink.insert(this.docHandle, -1, h);
+    const h = this.sink.createHtmlElement("html", T.T_HTML, this.docHandle, -1, fromToken ? tok : null, true);
+    this.recordElement(h, NS_HTML, T.T_HTML, "html");
     this.stack.push(h);
     this.mode = M_BEFORE_HEAD;
     this.reprocess = !fromToken;
@@ -1579,7 +1378,7 @@ export class TreeBuilder {
         break;
       }
     }
-    this.headElement = this.insertHtmlElementNamed("head", T.T_HEAD);
+    this.headElement = this.insertHtmlElement(T.T_HEAD);
     this.mode = M_IN_HEAD;
     this.reprocess = true;
   }
@@ -1687,7 +1486,8 @@ export class TreeBuilder {
       );
       if (shadow >= 0) {
         // The template element is created but not inserted; its contents are the shadow root.
-        const h = this.createHtmlElement(this.tok.name, T.T_TEMPLATE, true);
+        const h = this.sink.createHtmlElement("template", T.T_TEMPLATE, this.locParent, this.locRef, this.tok, false);
+        this.recordElement(h, NS_HTML, T.T_TEMPLATE, "template");
         this.recordElement(shadow, NS_HTML, 0, "#shadow-root");
         this.hContents[h] = shadow;
         this.stack.push(h);
@@ -1816,7 +1616,7 @@ export class TreeBuilder {
         }
         break;
     }
-    this.insertHtmlElementNamed("body", T.T_BODY);
+    this.insertHtmlElement(T.T_BODY);
     this.framesetOk = true;
     this.mode = M_IN_BODY;
     this.reprocess = true;
@@ -1974,8 +1774,8 @@ export class TreeBuilder {
         return;
       case T.T_A: {
         const afe = this.afe;
-        for (let i = afe.length - 1; i >= 0; i--) {
-          const e = afe[i];
+        for (let i = this.afeSize - 1; i >= 0; i--) {
+          const e = afe[i].handle;
           if (e === -1) break;
           if (this.isHtml(e, T.T_A)) {
             this.adoptionAgency();
@@ -2230,7 +2030,7 @@ export class TreeBuilder {
         }
         return;
       case T.T_P:
-        if (!this.inScope(T.T_P, B_BUTTON_SCOPE)) this.insertHtmlElementNamed("p", T.T_P);
+        if (!this.inScope(T.T_P, B_BUTTON_SCOPE)) this.insertHtmlElement(T.T_P);
         this.closePElement();
         return;
       case T.T_LI:
@@ -2409,7 +2209,7 @@ export class TreeBuilder {
             return;
           case T.T_COL:
             this.clearStackBackTo(T.T_TABLE, T.T_TABLE, T.T_TABLE);
-            this.insertHtmlElementNamed("colgroup", T.T_COLGROUP);
+            this.insertHtmlElement(T.T_COLGROUP);
             this.mode = M_IN_COLUMN_GROUP;
             this.reprocess = true;
             return;
@@ -2424,7 +2224,7 @@ export class TreeBuilder {
           case T.T_TH:
           case T.T_TR:
             this.clearStackBackTo(T.T_TABLE, T.T_TABLE, T.T_TABLE);
-            this.insertHtmlElementNamed("tbody", T.T_TBODY);
+            this.insertHtmlElement(T.T_TBODY);
             this.mode = M_IN_TABLE_BODY;
             this.reprocess = true;
             return;
@@ -2634,7 +2434,7 @@ export class TreeBuilder {
       }
       if (id === T.T_TH || id === T.T_TD) {
         this.clearStackBackTo(T.T_TBODY, T.T_TFOOT, T.T_THEAD);
-        this.insertHtmlElementNamed("tr", T.T_TR);
+        this.insertHtmlElement(T.T_TR);
         this.mode = M_IN_ROW;
         this.reprocess = true;
         return;

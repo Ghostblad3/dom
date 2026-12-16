@@ -407,6 +407,99 @@ export const domWorkloads: Workload[] = [
     },
   },
   {
+    id: "dom/innerhtml-article",
+    title: "Parse 250 paragraphs with links, emphasis and inline code",
+    kind: "dom",
+    iterations: 40,
+    warmup: 12,
+    setup({ document }) {
+      const container = document.createElement("article");
+      document.body.append(container);
+      const html = Array.from(
+        { length: 250 },
+        (_, i) =>
+          `<p data-row="${i}"><strong>Find <a href="/post/${i}"><em>news</em></a></strong> via <code>id = ${i}</code>.</p>`,
+      ).join("");
+      return {
+        run() {
+          container.innerHTML = html;
+          return container.childElementCount;
+        },
+        verify(count) {
+          eq(count, 250, "paragraph count");
+          const last = container.lastElementChild;
+          eq(last.textContent, "Find news via id = 249.", "paragraph text");
+          eq(last.firstChild.lastChild.getAttribute("href"), "/post/249", "link target");
+        },
+        close() {
+          container.remove();
+        },
+      };
+    },
+  },
+  {
+    id: "dom/innerhtml-svg",
+    title: "Parse 250 SVG icons with case adjustments and namespaced references",
+    kind: "dom",
+    iterations: 45,
+    warmup: 15,
+    setup({ document }) {
+      const container = document.createElement("section");
+      document.body.append(container);
+      const html = Array.from(
+        { length: 250 },
+        (_, i) =>
+          `<svg viewBox="0 0 16 16" fill="none" width="16" height="16" aria-hidden="true"><g stroke="currentColor" stroke-width="1.5"><path d="M1 1L3 3" stroke-linecap="round" fill="none"/><use xlink:href="#${i}"/></g></svg>`,
+      ).join("");
+      return {
+        run() {
+          container.innerHTML = html;
+          return container.childElementCount;
+        },
+        verify(count) {
+          eq(count, 250, "icon count");
+          const svg = container.lastElementChild;
+          eq(svg.getAttribute("viewBox"), "0 0 16 16", "SVG case");
+          eq(svg.firstChild.lastChild.getAttributeNS("http://www.w3.org/1999/xlink", "href"), "#249", "link target");
+        },
+        close() {
+          container.remove();
+        },
+      };
+    },
+  },
+  {
+    id: "dom/selector-siblings",
+    title: "First, last and only-of-type checks on 500 siblings",
+    kind: "dom",
+    iterations: 100,
+    warmup: 35,
+    setup({ document }) {
+      const parent = document.createElement("section");
+      parent.innerHTML = "<span></span>".repeat(500);
+      document.body.append(parent);
+      const nodes = [...parent.children];
+      return {
+        run() {
+          const matches = [];
+          for (const node of nodes) {
+            if (node.matches(":first-child")) matches.push(node);
+            if (node.matches(":last-child")) matches.push(node);
+            if (node.matches(":only-of-type")) matches.push(node);
+          }
+          return matches;
+        },
+        verify(matches: any[]) {
+          eq(matches.length, 2, "match count");
+          check(matches[0] === nodes[0] && matches[1] === nodes.at(-1), "first and last siblings");
+        },
+        close() {
+          parent.remove();
+        },
+      };
+    },
+  },
+  {
     id: "dom/selector-warm",
     title: "Warm selector queries, 250 rows",
     kind: "dom",
@@ -507,6 +600,50 @@ export const domWorkloads: Workload[] = [
         },
         close() {
           container.remove();
+        },
+      };
+    },
+  },
+  {
+    // Rotate the class names before timing so a warm selector cache can't skip compilation.
+    id: "dom/stylesheet-selectors",
+    title: "Install 500 component rules and read the computed style of two siblings",
+    kind: "dom",
+    iterations: 25,
+    warmup: 8,
+    setup({ document, window }) {
+      const style = document.createElement("style");
+      document.head.append(style);
+      const container = document.createElement("section");
+      container.setAttribute("aria-busy", "true");
+      container.innerHTML = "<span></span><span></span>";
+      document.body.append(container);
+      const first = container.firstElementChild;
+      const second = container.lastElementChild;
+      let revision = 0;
+      let css = "";
+      return {
+        beforeEach() {
+          const prefix = "panel-" + revision++ + "-";
+          container.className = prefix + 250;
+          css = Array.from(
+            { length: 500 },
+            (_, i) =>
+              `.${prefix}${i}:is(:hover, [aria-busy="true"]) > span:nth-child(odd):not(.hidden) { display: none; }`,
+          ).join("\n");
+        },
+        run() {
+          style.textContent = css;
+          return [window.getComputedStyle(first).display, window.getComputedStyle(second).display];
+        },
+        verify(result: any) {
+          eq(style.sheet.cssRules.length, 500, "rule count");
+          eq(result[0], "none", "matching sibling");
+          check(result[1] !== "none", "nonmatching sibling");
+        },
+        close() {
+          container.remove();
+          style.remove();
         },
       };
     },

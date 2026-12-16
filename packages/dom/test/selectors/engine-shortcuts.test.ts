@@ -55,6 +55,49 @@ test("type-only lists follow tree order and mixed lists see attribute changes", 
   expect(ids(original)).toEqual(["a", "b"]);
 });
 
+test("static lists survive shorter, empty and larger results and first-only queries", () => {
+  const root = document.createElement("section");
+  root.innerHTML = '<i id="a" class="x"></i><i id="b" class="x"></i><i id="c"></i>';
+  const original = root.querySelectorAll(".x");
+  root.children[0].className = "";
+  const shorter = root.querySelectorAll(".x");
+  expect(root.querySelector(".x")?.id).toBe("b");
+  root.children[1].className = "";
+  const empty = root.querySelectorAll(".x");
+  expect(root.querySelector(".x")).toBeNull();
+  for (const child of root.children) child.className = "x";
+  expect($$(".x", root)).toEqual(["a", "b", "c"]);
+  root.children[1].className = "";
+  expect(root.querySelector(".x")?.id).toBe("a");
+  expect($$(".x", root)).toEqual(["a", "c"]);
+  expect(ids(original)).toEqual(["a", "b"]);
+  expect(ids(shorter)).toEqual(["b"]);
+  expect(ids(empty)).toEqual([]);
+});
+
+test("a nested query during an indexed write cannot overwrite an in-progress static list", () => {
+  const root = document.createElement("section");
+  root.innerHTML = '<i id="a" class="x"></i><i id="b" class="x"></i><i id="c" class="x"></i>';
+  const proto = Object.getPrototypeOf(root.querySelectorAll(".x"));
+  let nested: string[] | undefined;
+  Object.defineProperty(proto, "0", {
+    configurable: true,
+    set(value: Element) {
+      Object.defineProperty(this, "0", { value, configurable: true });
+      Reflect.deleteProperty(proto, "0");
+      root.children[1].className = "";
+      nested = $$(".x", root);
+    },
+  });
+  try {
+    expect($$(".x", root)).toEqual(["a", "b", "c"]);
+    expect(nested).toEqual(["a", "c"]);
+    expect($$(".x", root)).toEqual(["a", "c"]);
+  } finally {
+    Reflect.deleteProperty(proto, "0");
+  }
+});
+
 const hashes = (sel: string) => {
   const s = compileSelectorList(sel)!.selectors[0];
   return [s.h0, s.h1, s.h2, s.h3].filter((h) => h >= 0).length;
