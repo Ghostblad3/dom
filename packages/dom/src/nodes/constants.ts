@@ -107,7 +107,7 @@ export const F_HIDDEN_OR_POPOVER = 1 << 26;
 export const F_CLASS_ATTR = 1 << 27;
 /** A removal or growth of the attribute array left a slot for the next append. */
 export const F_ATTR_SPARE = 1 << 28;
-/** A materialized ParentNode.children snapshot needs direct child updates. */
+/** ParentNode.children has been exposed. Keep its indices live even between snapshots. */
 export const F_CHILD_ELEMENTS = 1 << 29;
 /** A second free slot. Set both high bits together to keep flags in the signed 31-bit Smi range. */
 export const F_ATTR_SPARE_2 = -1 << 30;

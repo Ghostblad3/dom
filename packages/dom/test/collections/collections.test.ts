@@ -350,14 +350,51 @@ describe("HTMLCollection — https://dom.spec.whatwg.org/#interface-htmlcollecti
     expect(forms.other).toBe(forms[1]);
   });
 
-  test("children[i] resolves past the installed index getters before any length read", () => {
-    const ul = document.createElement("ul");
-    for (let i = 0; i < 12000; i++) ul.append(document.createElement("li"));
-    const expected = document.createElement("li");
-    ul.replaceChild(expected, ul.childNodes[11000]);
-    // Read the index first: no `length`, `item` or iteration has grown the index getters.
-    expect(ul.children[11000]).toBe(expected);
-    expect(ul.children[11999]).toBe(ul.lastElementChild);
+  // The prototype getters are shared across all collections in this worker.
+  function firstUncoveredIndex(): number {
+    let i = 256;
+    while (Object.hasOwn(HTMLCollection.prototype, i)) i++;
+    return i;
+  }
+
+  test("children[i] works on first access and repeated reads don't compact a partially drained list", () => {
+    const root = document.createElement("div");
+    const index = firstUncoveredIndex();
+    root.innerHTML = "<i></i> ".repeat(index + 1);
+    expect(root.children[index]).toBe(root.lastElementChild);
+    const snapshot = vi.spyOn(root.children, "_snapshot");
+    root.children[0].remove();
+    expect(root.children[0]).toBe(root.firstElementChild);
+    expect(snapshot).not.toHaveBeenCalled();
+  });
+
+  test("a held collection grows before any snapshot and after bulk replacement", () => {
+    const root = document.createElement("div");
+    const children = root.children;
+    const index = firstUncoveredIndex();
+    for (let i = 0; i <= index; i++) root.append(document.createElement("i"));
+    expect(children[index]).toBe(root.lastElementChild);
+
+    const next = firstUncoveredIndex();
+    root.innerHTML = "<b></b>".repeat(next + 1);
+    expect(children[next]).toBe(root.lastElementChild);
+  });
+
+  test.each(["append", "prepend", "fragment"] as const)("held indices stay live after %s", (operation) => {
+    const root = document.body!;
+    const index = firstUncoveredIndex();
+    root.innerHTML = "<i></i>".repeat(index);
+    const children = root.children;
+    expect(children.length).toBe(index);
+    const added = document.createElement("b");
+    added.id = "added";
+    if (operation === "fragment") {
+      const fragment = document.createDocumentFragment();
+      fragment.append(added);
+      root.append(fragment);
+    } else root[operation](added);
+    if (operation === "append") expect(children.namedItem("added")).toBe(added);
+    expect(children[index]).toBe(root.lastElementChild);
   });
 });
 
