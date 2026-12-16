@@ -84,6 +84,8 @@ React + testing-library (unmodified development React 19; unmount and resets unt
   and SVG icons. It checks the last frame by ID and verifies SVG case and namespace.
 - `react/article-links` renders HTML with 500 links. A layout effect checks each
   link's origin and sets `target` and `rel` on the external links.
+  `react/article-links-base-target` does the same with a `<base target>` (no `href`),
+  so unrelated attribute writes must not invalidate the cached document base URL.
 - `react/optional-props` toggles `disabled` and `aria-busy` on 1,000 mounted buttons,
   matching the changes in `dom/attr-toggle`.
 - `react/text-queries`: 10 each of `getByText`, `getByLabelText`, `getByTestId` over a mounted

@@ -756,6 +756,26 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
     w.close();
   });
 
+  test("reading the base URL does not retain a removed base subtree while the document stays open", async () => {
+    const w = createWindow({ url: "https://example.org/" });
+    const d = w.document;
+    const tracker = new Tracker();
+    try {
+      (() => {
+        const box = tracker.track("subtree", d.body!.appendChild(d.createElement("div")));
+        const base = tracker.track("base", box.appendChild(d.createElement("base")));
+        base.setAttribute("href", "/assets/");
+        expect(d.baseURI).toBe("https://example.org/assets/");
+        box.remove();
+      })();
+      // No intervening base read: a stale entry must not pin the old subtree.
+      expect(await tracker.alive()).toEqual({});
+      expect(d.baseURI).toBe("https://example.org/");
+    } finally {
+      w.close();
+    }
+  });
+
   test("cached queries and live style rules release sibling position memos", async () => {
     const w = createWindow();
     const doc = w.document;

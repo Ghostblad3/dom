@@ -1,6 +1,15 @@
 // https://dom.spec.whatwg.org/#interface-element
 
-import { ELEMENT_NODE, F_CLASS_ATTR, F_CONNECTED, F_CUSTOM, F_HAS_SHADOW, F_HTML, HTML_NS } from "./constants.ts";
+import {
+  ELEMENT_NODE,
+  F_ATTR_HOOK,
+  F_CLASS_ATTR,
+  F_CONNECTED,
+  F_CUSTOM,
+  F_HAS_SHADOW,
+  F_HTML,
+  HTML_NS,
+} from "./constants.ts";
 import type { Document } from "./Document.ts";
 import { htmlUppercasedQualifiedName, Node } from "./Node.ts";
 import type { NodeImpl } from "./NodeImpl.ts";
@@ -98,7 +107,11 @@ export class Element extends Node {
       if (doc[$isHTML]) impl.flags |= F_HTML;
       const tag = consumePendingTag(localName);
       impl.tag = tag;
-      if (tag === T.base) doc[$baseVersion] = -1;
+      if (tag === T.base) {
+        doc[$baseVersion] ??= -1;
+        // Base href writes must run the core steps, not the direct attribute write path.
+        impl.flags |= F_ATTR_HOOK;
+      }
       if (TABLE_COLLAPSE[tag] === 1) doc[$tableCollapseTagSeen] = true;
       if (tag === 0 && isPotentialCustomElementName(localName)) impl.flags |= F_CUSTOM;
     }

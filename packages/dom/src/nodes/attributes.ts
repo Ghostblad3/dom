@@ -33,6 +33,7 @@ import { ceReactionsPending, flushCEReactions } from "./create.ts";
 import { clearParserAssociation, isListed } from "../html/forms/form-associated.ts";
 import { checkNamedOwner } from "../html/forms/past-names.ts";
 import {
+  $baseVersion,
   $externalFormNames,
   $benign,
   $controlNamesVersion,
@@ -40,6 +41,7 @@ import {
   $formAttrSeen,
   $formControlsVersion,
   $ids,
+  $impl,
   $labelsVersion,
   $nameBlanked,
   $nameBlankedValue,
@@ -49,7 +51,7 @@ import {
   $version,
 } from "../keys.ts";
 import { T } from "./tags.ts";
-import { nextElementInTree, shadowRootImpl } from "./traverse.ts";
+import { nextElementInTree, shadowRootImpl, treeRoot } from "./traverse.ts";
 
 /** Connected elements keyed by an attribute value. Allocate a list only when a key is shared. */
 export type ElementIndex = Map<string, NodeImpl | NodeImpl[]>;
@@ -680,6 +682,10 @@ function coreAttributeSteps(el: NodeImpl, localName: string, oldValue: string | 
         if ((el.flags & F_PARSER_FORM) !== 0 && isListed(el)) clearParserAssociation(el);
         if ((el.flags & F_PAST_NAMES) !== 0) checkNamedOwner(el);
       }
+      break;
+    case "href":
+      // Detached bases and those inside shadow trees cannot supply the document URL.
+      if (el.tag === T.base && oldValue !== value && treeRoot(el) === el.doc[$impl]) el.doc[$baseVersion] = -1;
       break;
   }
 }

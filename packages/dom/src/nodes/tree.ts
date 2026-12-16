@@ -472,10 +472,8 @@ function spliceFragment(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null
 
 function beginBatch(parent: NodeImpl, doc: Document): boolean {
   const connected = (parent.flags & F_CONNECTED) !== 0;
-  // Connected steps read caches stamped with the document version (the base URL an <iframe>
-  // resolves its src against, after a <base> earlier in the same fragment): move it on before
-  // they run, as the removals from the fragment used to. The bump at the end covers what the
-  // steps cached themselves.
+  // Advance version-stamped caches before connected steps run. The bump at
+  // the end invalidates anything cached during the batch.
   if (connected) {
     doc[$version]++;
     doc[$treeVersion]++;
@@ -829,7 +827,7 @@ function setNodeDocument(root: NodeImpl, doc: Document): void {
       if (n.ns === HTML_NS && html) n.flags |= F_HTML;
       else n.flags &= ~F_HTML;
       if ((n.flags & F_FORM_ATTR) !== 0) doc[$formAttrSeen] = true;
-      if (n.tag === T.base) doc[$baseVersion] = -1;
+      if (n.tag === T.base) doc[$baseVersion] ??= -1;
       if (isTableCollapseTag(n.tag)) doc[$tableCollapseTagSeen] = true;
       if (n.tag === T.fieldset && findAttributeByNamespace(n, null, "disabled") !== null)
         doc[$disabledFieldsetSeen] = true;
