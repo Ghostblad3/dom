@@ -2117,56 +2117,6 @@ export function computedPosition(el: NodeImpl): string {
   return computedValueOf(styleRecord(el), "position");
 }
 
-/** True when any rule in `entry` matches `el` (allocation-free early-exit check for hot properties). */
-function bucketMayMatch(entry: IndexedRule | Bucket | undefined, el: NodeImpl, keyed = false): boolean {
-  if (entry === undefined) return false;
-  if (!(entry instanceof Bucket)) {
-    const sel = entry.sel;
-    if (keyed) {
-      if (sel.trivial) return true;
-      if (sel.keyedFn !== null) return sel.keyedFn(el);
-    }
-    return sel.direct ? matchesSelectorDirect(sel, el, "") : matchesSelector(sel, el, "");
-  }
-  const list = entry.rules;
-  for (let i = 0; i < list.length; i++) {
-    const sel = list[i].sel;
-    if (keyed) {
-      if (sel.trivial) return true;
-      if (sel.keyedFn !== null) {
-        if (sel.keyedFn(el)) return true;
-        continue;
-      }
-    }
-    if (sel.direct ? matchesSelectorDirect(sel, el, "") : matchesSelector(sel, el, "")) return true;
-  }
-  return false;
-}
-
-/** True when any rule in `buckets` matches `el` (for hot-property fast paths: display, visibility, pointer-events, opacity). */
-function bucketsMayMatch(buckets: RuleBuckets, el: NodeImpl): boolean {
-  const quirks = buckets.quirks;
-  if (
-    el.id !== "" &&
-    buckets.ids.size !== 0 &&
-    bucketMayMatch(buckets.ids.get(quirks ? asciiLowercase(el.id) : el.id), el, true)
-  )
-    return true;
-  if (buckets.classes.size !== 0 && el.attrs !== null) {
-    const cls = classTokens(el);
-    for (let i = 0; i < cls.length; i++) {
-      if (bucketMayMatch(buckets.classes.get(quirks ? asciiLowercase(cls[i]) : cls[i]), el, true)) return true;
-    }
-  }
-  if (
-    buckets.tags.size !== 0 &&
-    bucketMayMatch(buckets.tags.get((el.flags & F_HTML) !== 0 ? el.name : asciiLowercase(el.name)), el)
-  )
-    return true;
-  if (buckets.universal.rules.length !== 0 && bucketMayMatch(buckets.universal, el)) return true;
-  return false;
-}
-
 const SIMPLE_DISPLAY = new Set([
   "none",
   "block",
@@ -2189,84 +2139,78 @@ function inDocumentTree(el: NodeImpl): boolean {
   return treeRoot(el).type === DOCUMENT_NODE;
 }
 
-function singleMatchIn(
+function matchesHotRule(sel: CompiledSelector, el: NodeImpl, keyed: boolean): boolean {
+  if (keyed) {
+    if (sel.trivial) return true;
+    if (sel.keyedFn !== null) return sel.keyedFn(el);
+  }
+  return matchesSelectorDirect(sel, el, "");
+}
+
+/** Stop at the first match for a presence check or the second distinct match for display. */
+function matchHotBucket(
   entry: IndexedRule | Bucket | undefined,
   el: NodeImpl,
   keyed: boolean,
   hit: IndexedRule | null,
+  filter: boolean,
+  mode: "any" | "single",
 ): IndexedRule | null | undefined {
   if (entry === undefined) return hit;
   if (!(entry instanceof Bucket)) {
-    const sel = entry.sel;
-    const matched = keyed
-      ? sel.trivial ||
-        (sel.keyedFn !== null
-          ? sel.keyedFn(el)
-          : sel.direct
-            ? matchesSelectorDirect(sel, el, "")
-            : matchesSelector(sel, el, ""))
-      : sel.direct
-        ? matchesSelectorDirect(sel, el, "")
-        : matchesSelector(sel, el, "");
-    if (matched) {
-      if (hit !== null && hit !== entry) return undefined;
-      return entry;
-    }
-    return hit;
+    if (!matchesHotRule(entry.sel, el, keyed)) return hit;
+    return mode === "any" || (hit !== null && hit !== entry) ? undefined : entry;
   }
-  const list = entry.rules;
-  for (let i = 0; i < list.length; i++) {
-    const r = list[i];
-    const sel = r.sel;
-    const matched = keyed
-      ? sel.trivial ||
-        (sel.keyedFn !== null
-          ? sel.keyedFn(el)
-          : sel.direct
-            ? matchesSelectorDirect(sel, el, "")
-            : matchesSelector(sel, el, ""))
-      : sel.direct
-        ? matchesSelectorDirect(sel, el, "")
-        : matchesSelector(sel, el, "");
-    if (matched) {
-      if (hit !== null && hit !== r) return undefined;
-      hit = r;
+  const filtered = filter && entry.hashed > FILTER_AFTER;
+  const rules = entry.rules;
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    if (filtered && r.h0 >= 0) {
+      // A state selector can read a getter that computes another element's style.
+      if (filterFor !== el) buildFilter(el);
+      if (!mayMatchAncestors(r.h0, r.h1, r.h2, r.h3)) continue;
     }
+    if (!matchesHotRule(r.sel, el, keyed)) continue;
+    if (mode === "any" || (hit !== null && hit !== r)) return undefined;
+    hit = r;
   }
   return hit;
 }
 
-/**
- * Finds the unique matching rule in `buckets` for `el`:
- * returns `null` if none match, the `IndexedRule` if exactly one matches, or `undefined` if 2+ match.
- */
-function bucketsSingleMatch(buckets: RuleBuckets, el: NodeImpl): IndexedRule | null | undefined {
-  let hit: IndexedRule | null | undefined = null;
-  const quirks = buckets.quirks;
-  if (el.id !== "" && buckets.ids.size !== 0) {
-    hit = singleMatchIn(buckets.ids.get(quirks ? asciiLowercase(el.id) : el.id), el, true, hit);
-    if (hit === undefined) return undefined;
-  }
-  if (buckets.classes.size !== 0 && el.attrs !== null) {
-    const cls = classTokens(el);
-    for (let i = 0; i < cls.length; i++) {
-      hit = singleMatchIn(buckets.classes.get(quirks ? asciiLowercase(cls[i]) : cls[i]), el, true, hit);
+/** null for no match, the unique display rule, or undefined to use the full cascade. */
+function matchHotRules(buckets: RuleBuckets, el: NodeImpl, mode: "any" | "single"): IndexedRule | null | undefined {
+  // All buckets for this element share one ancestor filter. Quirks mode folds ids and classes.
+  try {
+    let hit: IndexedRule | null | undefined = null;
+    const quirks = buckets.quirks;
+    if (el.id !== "" && buckets.ids.size !== 0) {
+      hit = matchHotBucket(buckets.ids.get(quirks ? asciiLowercase(el.id) : el.id), el, true, hit, !quirks, mode);
       if (hit === undefined) return undefined;
     }
+    if (buckets.classes.size !== 0 && el.attrs !== null) {
+      const cls = classTokens(el);
+      for (let i = 0; i < cls.length; i++) {
+        const entry = buckets.classes.get(quirks ? asciiLowercase(cls[i]) : cls[i]);
+        hit = matchHotBucket(entry, el, true, hit, !quirks, mode);
+        if (hit === undefined) return undefined;
+      }
+    }
+    if (buckets.tags.size !== 0) {
+      const tag = (el.flags & F_HTML) !== 0 ? el.name : asciiLowercase(el.name);
+      hit = matchHotBucket(buckets.tags.get(tag), el, false, hit, !quirks, mode);
+      if (hit === undefined) return undefined;
+    }
+    if (buckets.universal.rules.length !== 0) {
+      hit = matchHotBucket(buckets.universal, el, false, hit, !quirks, mode);
+    }
+    return hit;
+  } finally {
+    if (filterFor !== null) resetFilter();
   }
-  if (buckets.tags.size !== 0) {
-    hit = singleMatchIn(
-      buckets.tags.get((el.flags & F_HTML) !== 0 ? el.name : asciiLowercase(el.name)),
-      el,
-      false,
-      hit,
-    );
-    if (hit === undefined) return undefined;
-  }
-  if (buckets.universal.rules.length !== 0) {
-    hit = singleMatchIn(buckets.universal, el, false, hit);
-  }
-  return hit;
+}
+
+function bucketsMayMatch(buckets: RuleBuckets, el: NodeImpl): boolean {
+  return matchHotRules(buckets, el, "any") !== null;
 }
 
 /** Computed `display` of the element (own value, not ancestors). */
@@ -2276,7 +2220,7 @@ export function computedDisplay(el: NodeImpl): string {
     const idx = mainRuleIndex(el);
     if (idx !== undefined) {
       if (idx === null || idx.displayBuckets === null) return uaDisplay(el);
-      const match = bucketsSingleMatch(idx.displayBuckets, el);
+      const match = matchHotRules(idx.displayBuckets, el, "single");
       if (match === null) return uaDisplay(el);
       if (match !== undefined && !uaDisplayImportant(el) && inDocumentTree(el)) {
         const block = blockOf(match);

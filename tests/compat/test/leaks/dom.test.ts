@@ -314,6 +314,49 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
     }
   });
 
+  test("named reassignment releases removed children, slots, and whole hosts while the document stays live", async () => {
+    const w = createWindow();
+    const d = w.document;
+    const tracker = new Tracker();
+    const makeHost = () => {
+      const host = d.body!.appendChild(d.createElement("div"));
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML = '<slot name="part"></slot><slot name="part"></slot><slot></slot>';
+      return { host, root };
+    };
+    try {
+      const { host, root } = makeHost();
+      const survivor = root.lastChild as HTMLSlotElement;
+      const cycle = () => {
+        const nodes = makeHost();
+        tracker.track("removed host", nodes.host);
+        tracker.track("removed root", nodes.root);
+        const first = tracker.track("removed slot", nodes.root.firstChild as HTMLSlotElement);
+        const child = tracker.track("removed child", d.createElement("span"));
+        child.slot = "part";
+        nodes.host.append(child);
+        first.setAttribute("name", "unused");
+        expect(child.assignedSlot).toBe(nodes.root.childNodes[1]);
+        nodes.host.remove();
+
+        const removedChild = tracker.track("removed child of live host", d.createElement("b"));
+        host.append(removedChild);
+        const removedSlot = tracker.track("removed slot of live root", d.createElement("slot") as HTMLSlotElement);
+        root.prepend(removedSlot);
+        expect(removedChild.assignedSlot).toBe(removedSlot);
+        removedSlot.remove();
+        expect(removedChild.assignedSlot).toBe(survivor);
+        removedChild.remove();
+      };
+      for (let i = 0; i < 48; i++) cycle();
+      expect(survivor.assignedNodes()).toEqual([]);
+      expect(tracker.size).toBe(288);
+      expect(await tracker.alive()).toEqual({});
+    } finally {
+      w.close();
+    }
+  });
+
   test("manual assignment releases removed children and slots independently", async () => {
     const w = createWindow();
     const d = w.document;
