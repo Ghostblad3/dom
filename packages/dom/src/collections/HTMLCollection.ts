@@ -4,7 +4,8 @@
 //
 // Live collection over a root and a filter. ParentNode.children keeps a local array after
 // the first read. tree.ts updates it for appends and removals at either end, and drops it
-// for other edits. Unrelated mutations leave it alone.
+// for other edits. Front removals advance an offset rather than shifting a large array.
+// Unrelated mutations leave it alone.
 //
 // Descendant collections store their snapshots in the document, stamped with its version.
 // Collections depending only on tree structure and tag names (getElementsByTagName,
@@ -45,6 +46,7 @@ export class CollectionState {
   declare root: NodeImpl;
   /** ParentNode.children: null until read. Undefined for descendant collections. */
   declare children: Element[] | null | undefined;
+  declare childStart: number;
   declare filter: ElementFilter | null;
   /** Members depend only on the tree and tag names: stamped with Document[$treeVersion]. */
   declare structural: boolean;
@@ -52,6 +54,7 @@ export class CollectionState {
   constructor(root: NodeImpl, childrenOnly: boolean, filter: ElementFilter | null, structural: boolean) {
     this.root = root;
     this.children = childrenOnly ? null : undefined;
+    this.childStart = 0;
     this.filter = filter;
     this.structural = structural;
   }
@@ -125,6 +128,7 @@ export class HTMLCollection {
         s.children = children;
         s.root.flags |= F_CHILD_ELEMENTS;
       }
+      if (s.childStart !== 0) compactChildren(s, children);
       if (children.length > table.count) ensureIndexGetters(table, children.length);
       return children;
     }
@@ -134,7 +138,8 @@ export class HTMLCollection {
   }
 
   get length(): number {
-    const n = this._snapshot().length;
+    const s = this[$coll];
+    const n = (s.children ?? this._snapshot()).length - s.childStart;
     if (n > table.count) ensureIndexGetters(table, n);
     return n;
   }
@@ -142,16 +147,16 @@ export class HTMLCollection {
   /** https://dom.spec.whatwg.org/#dom-htmlcollection-item */
   item(index: number): Element | null {
     const i = Number(index) >>> 0;
-    const items = this._snapshot();
-    return i < items.length ? items[i] : null;
+    return indexedMember(this, i) ?? null;
   }
 
   /** https://dom.spec.whatwg.org/#dom-htmlcollection-nameditem-key */
   namedItem(key: string): Element | null {
     const name = String(key);
     if (name === "") return null;
-    const items = this._snapshot();
-    for (let i = 0; i < items.length; i++) {
+    const s = this[$coll];
+    const items = s.children ?? this._snapshot();
+    for (let i = s.childStart; i < items.length; i++) {
       const impl = items[i][$impl];
       if (impl.id === name) return items[i];
       if (impl.ns === HTML_NS && attr(impl, "name") === name) return items[i];
@@ -162,8 +167,9 @@ export class HTMLCollection {
   /** https://dom.spec.whatwg.org/#ref-for-dfn-supported-property-names */
   _supportedPropertyNames(): string[] {
     const names: string[] = [];
-    const items = this._snapshot();
-    for (let i = 0; i < items.length; i++) {
+    const s = this[$coll];
+    const items = s.children ?? this._snapshot();
+    for (let i = s.childStart; i < items.length; i++) {
       const impl = items[i][$impl];
       if (impl.id !== "" && !names.includes(impl.id)) names.push(impl.id);
       if (impl.ns === HTML_NS) {
@@ -194,7 +200,9 @@ export function descendantMembers(collection: HTMLCollection): Element[] {
 
 /** Release obsolete members immediately, even if the collection is never read again. */
 export function dropChildElements(parent: NodeImpl): void {
-  parent.node[$children]![$coll].children = null;
+  const s = parent.node[$children]![$coll];
+  s.children = null;
+  s.childStart = 0;
   parent.flags &= ~F_CHILD_ELEMENTS;
 }
 
@@ -206,17 +214,40 @@ export function childElementInserted(parent: NodeImpl, node: NodeImpl, child: No
 
 export function childElementRemoved(parent: NodeImpl, node: NodeImpl): void {
   if (node.type !== ELEMENT_NODE) return;
-  const items = parent.node[$children]![$coll].children!;
-  if (items[items.length - 1] === node.node) items.pop();
-  else if (items[0] === node.node) items.shift();
-  else dropChildElements(parent);
+  const s = parent.node[$children]![$coll];
+  const items = s.children!;
+  const start = s.childStart;
+  if (items[items.length - 1] === node.node) {
+    items.pop();
+  } else if (items[start] === node.node) {
+    if (start === 0 && items.length <= 64) {
+      items.shift();
+      return;
+    }
+    // Release the removed wrapper now, and move survivors only once per half-array drained.
+    delete items[start];
+    s.childStart = start + 1;
+  } else {
+    dropChildElements(parent);
+    return;
+  }
+  if (s.childStart * 2 >= items.length && s.childStart !== 0) compactChildren(s, items);
 }
 
-/** @@iterator (collections/iterator.ts): items come from the snapshot, not the index accessors. */
+function compactChildren(s: CollectionState, items: Element[]): void {
+  const start = s.childStart;
+  const n = items.length - start;
+  for (let i = 0; i < n; i++) items[i] = items[start + i];
+  items.length = n;
+  s.childStart = 0;
+}
+
+/** @@iterator (collections/iterator.ts): read the logical index without compacting children. */
 const values = {
   values(this: unknown) {
     const collection = iterableTarget(this);
-    return new CollectionIterator(collection, collection instanceof HTMLCollection);
+    if (!(collection instanceof HTMLCollection)) return new CollectionIterator(collection, false);
+    return new CollectionIterator(collection, collection[$coll].children === undefined ? true : childIteratorItem);
   },
 }.values;
 
@@ -225,8 +256,20 @@ defineCollectionIterator(HTMLCollection, values, false);
 const table = lazyIndexGetterTable(HTMLCollection.prototype, tableItem);
 
 function tableItem(self: object, i: number): unknown {
-  const items = (self as HTMLCollection)._snapshot();
-  return i < items.length ? items[i] : undefined;
+  return indexedMember(self as HTMLCollection, i);
+}
+
+function childIteratorItem(collection: ArrayLike<unknown>, i: number): Element | undefined {
+  return indexedMember(collection as HTMLCollection, i);
+}
+
+function indexedMember(collection: HTMLCollection, i: number): Element | undefined {
+  const s = collection[$coll];
+  const items = s.children ?? collection._snapshot();
+  const start = s.childStart;
+  const n = items.length - start;
+  if (n > table.count) ensureIndexGetters(table, n);
+  return i < n ? items[start + i] : undefined;
 }
 
 /** @internal Make sure prototype index getters cover `n` items (subclasses that override both `_snapshot` and `length`). */
