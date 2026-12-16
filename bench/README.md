@@ -132,6 +132,9 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
 - `dom/selector-siblings` checks `:first-child`, `:last-child` and `:only-of-type` on 500 spans.
 - `dom/selector-large` runs `Array.from(container.querySelectorAll("*"))` with 2,000 matches
   to catch slowdowns when a NodeList grows past V8's fast initial index range.
+- `dom/shadow-slot-rename` renames the first of 251 slots (250 distinct names), moving a light child
+  between duplicate slots without disturbing the other assignments. Named reassignment indexes
+  the first slot of each name, then walks the host's children once instead of once per slot.
 - Warm selector queries, attribute mutation + queries, 30-level capture/bubble propagation
   (10 dispatches) and MutationObserver streaming of 50 appends.
 - `dom/stylesheet-selectors` installs 500 component rules and checks the computed display of
@@ -153,6 +156,13 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
 
 Every iteration verifies its result untimed. Skipped work fails. The table and `## Errors`
 show the error. By default only the failing config stops sampling.
+
+  On Linux with Node 26.15.0, `dom/shadow-slot-rename` went from 3.31 ms [2.98–3.48]
+  to 0.041 ms [0.032–0.055] across nine interleaved fresh processes per build (25 warmups,
+  75 timed iterations). Estimated allocation per rename fell from 3.57 to 0.10 MiB.
+  Heap after GC stayed at 22.8 MiB, and median peak RSS fell from 150 to 135 MiB.
+  jsdom ran the same workload in 0.051 ms [0.044–0.057]; happy-dom is excluded because
+  its `assignedSlot` did not match the expected assignment after a rename.
 
 ## Methodology
 

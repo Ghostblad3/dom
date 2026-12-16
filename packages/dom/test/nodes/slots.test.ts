@@ -13,7 +13,7 @@
  */
 import { describe, expect, test } from "vitest";
 import { createWindow } from "@ctrl/dom";
-import { describeNode, differential, type AnyWindow } from "../../../../tests/compat/src/harness.ts";
+import { describeNode, differential, differentialAsync, type AnyWindow } from "../../../../tests/compat/src/harness.ts";
 
 const names = (list: AnyWindow) => [...list].map((n: AnyWindow) => describeNode(n));
 
@@ -114,6 +114,19 @@ describe("find slottables — https://dom.spec.whatwg.org/#find-slotables", () =
 });
 
 describe("find flattened slottables — https://dom.spec.whatwg.org/#find-flattened-slotables", () => {
+  differential("flattened reads follow fallback edits and return an independent list", (w) => {
+    const { el, root } = host(w, "<!--placeholder-->", '<slot></slot><slot name="a">before</slot>');
+    const slot = root.lastChild;
+    const read = () => slot.assignedNodes({ flatten: true });
+    const before = names(read());
+    el.innerHTML = '<b slot="a"></b>';
+    slot.textContent = "after";
+    read().pop();
+    const assigned = names(read());
+    el.firstChild.remove();
+    return { before, assigned, after: names(read()) };
+  });
+
   differential("step 5: an assigned slot is replaced by its own flattened slottables (nested shadow trees)", (w) => {
     const d = w.document;
     // outer host > inner host (in outer's shadow tree) whose light child is outer's slot.
@@ -141,6 +154,133 @@ describe("find flattened slottables — https://dom.spec.whatwg.org/#find-flatte
 });
 
 describe("assign slottables for a tree — https://dom.spec.whatwg.org/#assign-slotables-for-a-tree", () => {
+  test("a slot never appends children to an inherited array entry", () => {
+    const w = createWindow();
+    try {
+      const { el, root } = host(w, '<b slot="last"></b>', "<slot></slot>".repeat(17) + '<slot name="last"></slot>');
+      const inherited: unknown[] = [];
+      const previous = Object.getOwnPropertyDescriptor(Array.prototype, 17);
+      Object.defineProperty(Array.prototype, 17, { value: inherited, writable: true, configurable: true });
+      try {
+        root.firstChild.name = "unused";
+        root.firstChild.name = "";
+      } finally {
+        if (previous) Object.defineProperty(Array.prototype, 17, previous);
+        else Reflect.deleteProperty(Array.prototype, 17);
+      }
+      expect(inherited).toHaveLength(0);
+      expect(root.lastChild.assignedNodes()).toEqual([el.firstChild]);
+    } finally {
+      w.close();
+    }
+  });
+
+  differential("seeded mixed edits keep live and detached slots consistent across two hosts", (w) => {
+    const d = w.document;
+    const hosts = [0, 1].map(() => d.body.appendChild(d.createElement("div")));
+    const sections = hosts.map((el) => el.attachShadow({ mode: "open" }).appendChild(d.createElement("section")));
+    const groups = ["", "a", "b", "c", "__proto__", "constructor"];
+    const slots = Array.from({ length: 20 }, (_, i) => {
+      const slot = d.createElement("slot");
+      slot.id = `slot-${i}`;
+      slot.name = groups[i % groups.length];
+      slot.textContent = `fallback-${i}`;
+      sections[i % 2].append(slot);
+      return slot;
+    });
+    const children = Array.from({ length: 64 }, (_, i) => {
+      const node =
+        i % 11 === 0
+          ? d.createComment(`c${i}`)
+          : i % 7 === 0
+            ? d.createTextNode(`t${i}`)
+            : i % 5 === 0
+              ? d.createElementNS("http://www.w3.org/2000/svg", "svg")
+              : d.createElement("span");
+      if (node.nodeType === 1) node.setAttribute("slot", groups[i % groups.length]);
+      hosts[i % 2].append(node);
+      return node;
+    });
+    const childIds = new Map(children.map((child, i) => [child, i]));
+    const ids = (list: AnyWindow) => [...list].map((node) => childIds.get(node) ?? node.textContent);
+    let seed = 0x28cfc4;
+    const pick = <T>(items: readonly T[]): T => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return items[(seed >>> 8) % items.length];
+    };
+    const snapshots = [];
+    for (let i = 0; i < 96; i++) {
+      const slot = pick(slots);
+      const child = pick(children);
+      const section = pick(sections);
+      const target = pick(hosts);
+      switch (i % 8) {
+        case 0:
+          slot.name = pick(groups);
+          break;
+        case 1:
+          section.prepend(slot);
+          break;
+        case 2:
+          slot.remove();
+          break;
+        case 3: {
+          const fragment = d.createDocumentFragment();
+          fragment.append(slot, pick(slots));
+          section.append(fragment);
+          break;
+        }
+        case 4:
+          if (child.nodeType === 1) child.setAttribute("slot", pick(groups));
+          break;
+        case 5:
+          target.prepend(child);
+          break;
+        case 6:
+          child.remove();
+          break;
+        case 7:
+          target.append(child);
+          break;
+      }
+      snapshots.push({
+        assigned: slots.map((s) => ids(s.assignedNodes())),
+        flattened: slots.map((s) => ids(s.assignedNodes({ flatten: true }))),
+        backReferences: children.map((n) => n.assignedSlot?.id ?? null),
+      });
+    }
+    return snapshots;
+  });
+
+  differentialAsync(
+    "renaming duplicate slots updates both directions and signals only changed slots in tree order",
+    async (w) => {
+      const { el, root } = host(
+        w,
+        '<b slot="a"></b>text<!--not slottable--><i slot="a"></i><u slot="other"></u>',
+        '<section><slot id="first" name="a"></slot></section><slot id="second" name="a"></slot>' +
+          '<slot id="default"></slot><slot id="other" name="other"></slot>',
+      );
+      const slots = [...root.querySelectorAll("slot")];
+      const changes: string[] = [];
+      await Promise.resolve();
+      for (const slot of slots) slot.addEventListener("slotchange", () => changes.push(slot.id));
+      const snapshot = () => ({
+        lists: slots.map((slot) => names(slot.assignedNodes())),
+        backReferences: [...el.childNodes].map((node) => node.assignedSlot?.id ?? null),
+      });
+
+      slots[0].name = "unused";
+      const renamed = snapshot();
+      await Promise.resolve();
+      const renameChanges = changes.splice(0);
+      slots[0].name = "a";
+      const restored = snapshot();
+      await Promise.resolve();
+      return { renamed, renameChanges, restored, changes };
+    },
+  );
+
   differential(
     "inserting a slot into a shadow tree assigns existing host children to it; removing it reassigns them to the next match",
     (w) => {
@@ -248,6 +388,7 @@ describe("manual slot assignment — https://dom.spec.whatwg.org/#slot-manually-
     };
   }
   interface HTMLSlotLike {
+    name: string;
     assign(...nodes: unknown[]): void;
     assignedNodes(o?: { flatten?: boolean }): unknown[];
     remove(): void;
@@ -265,6 +406,10 @@ describe("manual slot assignment — https://dom.spec.whatwg.org/#slot-manually-
     // find slottables step 4: manually assigned nodes whose parent is the host, in assign() order.
     expect(named.assignedNodes()).toEqual([i, b]);
     expect(b.assignedSlot).toBe(named);
+    expect(other.assignedNodes()).toEqual([]);
+    other.name = "a";
+    named.name = "moved";
+    expect(named.assignedNodes()).toEqual([i, b]);
     expect(other.assignedNodes()).toEqual([]);
     named.assign(b, i, b);
     expect(named.assignedNodes()).toEqual([b, i]);
