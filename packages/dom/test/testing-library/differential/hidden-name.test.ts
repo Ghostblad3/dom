@@ -8,8 +8,8 @@
  * - The accessible name computation (step 2A, as dom-accessibility-api implements it) gives ""
  *   to any element that has a `hidden` attribute, whatever its namespace.
  * @ctrl/dom/testing-library reads the name of a one-text-child element without the full
- * computation once the element is known to be accessible (packages/aria/src/accname.ts
- * `fastLeafTextName`, `fastVisibleContentNameImpl`), so "accessible" must not be taken to mean
+ * computation once the element is known to be accessible (src/aria/accname.ts
+ * `fastContentName`, `fastVisibleLeafNameImpl`), so "accessible" must not be taken to mean
  * "step 2A does not apply".
  *
  * Spec of record: stock @testing-library/dom@10.4.2 on jsdom.

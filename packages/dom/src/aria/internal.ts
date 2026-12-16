@@ -26,7 +26,7 @@ export {
   computeAccessibleNameImpl,
   computeAccessibleDescriptionImpl,
   computeTextAlternativeImpl,
-  fastVisibleContentNameImpl,
+  fastVisibleLeafNameImpl,
   directAriaLabelMayMatch,
   withStyleOverride,
 } from "./accname.ts";

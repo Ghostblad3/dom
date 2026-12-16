@@ -270,11 +270,10 @@ Exact and fuzzy queries scan the same raw strings in query order, including nati
 labels before `aria-label`. A buffer is refilled after an edit only if it answered
 a query before the edit. Custom matchers and normalizers walk the live tree.
 
-For visible role queries with a pure name matcher, Testing Library can compare a
-button's name directly when it has just one text source (direct text or a plain
-span) and otherwise only decorative SVG or comments. The shortcut reads current
-text and visibility; labels, meaningful SVG and more complex content still use
-the accessible-name algorithm.
+Role queries can check a single text node before testing visibility. For buttons
+with icons, the accessible-name algorithm checks its cache before walking the
+subtree. On a miss, it can use one text node or a plain visible span alongside
+decorative SVGs and comments. Labels and richer content use the full algorithm.
 
 ## Spec deviations
 

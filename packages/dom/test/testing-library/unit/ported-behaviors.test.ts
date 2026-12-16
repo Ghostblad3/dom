@@ -8,7 +8,9 @@
  * Query suggestions — https://testing-library.com/docs/dom-testing-library/api-configuration/#throwsuggestions-experimental
  */
 import { describe, expect, test } from "vitest";
+import { nodeCache } from "@ctrl/dom/internal";
 import { isInaccessible } from "@ctrl/dom/testing-library";
+import { implOf } from "../../../src/testing-library/helpers.ts";
 import {
   buildQueries,
   configure,
@@ -48,6 +50,25 @@ describe("prettyDOM truncation — https://github.com/testing-library/dom-testin
 });
 
 describe("ByRole API — https://testing-library.com/docs/queries/byrole/#api", () => {
+  test("icon button queries populate the name cache and follow stylesheet edits", () => {
+    const root = document.createElement("section");
+    root.innerHTML = '<style></style><button title="Fallback"><svg><path></path></svg><span>Edit</span></button>';
+    document.body.append(root);
+    try {
+      const button = root.querySelector("button")!;
+      const sheet = root.querySelector("style")!.sheet!;
+      const { getByRole } = within(root);
+      expect(getByRole("button", { name: "Edit" })).toBe(button);
+      expect(nodeCache(implOf(button)).name).toBe("Edit");
+      sheet.insertRule("button span { display: none }", 0);
+      expect(getByRole("button", { name: "Fallback" })).toBe(button);
+      sheet.deleteRule(0);
+      expect(getByRole("button", { name: /Edit/ })).toBe(button);
+    } finally {
+      root.remove();
+    }
+  });
+
   test("checked reads a custom control's live properties before its ARIA attribute", () => {
     const container = document.createElement("div");
     const checkbox = Object.assign(document.createElement("custom-checkbox"), { checked: true, indeterminate: false });

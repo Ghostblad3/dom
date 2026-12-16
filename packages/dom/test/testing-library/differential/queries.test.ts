@@ -328,6 +328,15 @@ describe("ByRole — https://github.com/testing-library/dom-testing-library/blob
   differential([
     { name: "button by name", html: FORM, run: (l, c) => l.getByRole(c, "button", { name: "Create" }) },
     {
+      name: "a qualified aria-labelledby lookup takes precedence over plain and icon button text",
+      html: '<span id="ref">Reference</span><button>Edit</button><button><svg></svg><span>Edit</span></button>',
+      run: (l, c) => {
+        const buttons = c.querySelectorAll("button");
+        for (const button of buttons) button.setAttributeNS("urn:test", "aria-labelledby", "ref");
+        return ["Reference", "Edit"].map((name) => l.queryAllByRole(c, "button", { name }).length);
+      },
+    },
+    {
       name: "implicit role candidates follow attribute changes in HTML and SVG",
       html: '<button id="b"></button><input id="i" type="button"><a id="a"></a><svg><a id="s" href="#"></a></svg>',
       run: (l, c) => {
@@ -393,8 +402,11 @@ describe("ByRole — https://github.com/testing-library/dom-testing-library/blob
         title.textContent = "Icon";
         svg.append(title);
         const titled = names();
+        svg.setAttribute("aria-hidden", "true");
+        const decorative = names();
+        svg.removeAttribute("aria-hidden");
         button.setAttribute("aria-labelledby", "reference");
-        return [initial, renamed, hidden, nativeLabel, ariaLabel, blockIcon, titled, names()];
+        return [initial, renamed, hidden, nativeLabel, ariaLabel, blockIcon, titled, decorative, names()];
       },
     },
     // An icon in a control adds nothing to its name from content (aria/src/accname.ts isSilentSvg
