@@ -274,9 +274,9 @@ they can combine strings or read user getters.
 Exact string queries with default normalization lazily index large buffers after
 repeated reads. The index maps normalized strings to buffer positions, preserving
 query order (including native labels before `aria-label`). Fuzzy and non-default
-normalization still scan raw strings. An edit discards the index. When refilling
-a used buffer, the previous version's exact read count determines how soon to
-rebuild. Repeated long batches index early, while short batches keep scanning.
+normalization still scan raw strings. An edit discards the index. Consecutive
+versions with many exact reads build the next index earlier. A short batch
+resets that history.
 Custom matchers and normalizers walk the live tree.
 
 Role queries can check a single text node before testing visibility. For buttons

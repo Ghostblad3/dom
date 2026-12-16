@@ -3,7 +3,7 @@ import { implOf } from "../../../src/testing-library/helpers.ts";
 import { defaultNormalizer, textMatcher } from "../../../src/testing-library/matches.ts";
 import { QueryValues } from "../../../src/testing-library/query-values.ts";
 
-test("exact indexing adapts to the previous batch and forgets a one-off spike", () => {
+test("exact indexing favors sustained reads over isolated busy batches", () => {
   const values = new QueryValues(0);
   const node = implOf(document.createElement("p"));
   const match = textMatcher(true, "Row 0", defaultNormalizer);
@@ -24,8 +24,11 @@ test("exact indexing adapts to the previous batch and forgets a one-off spike", 
 
   expect(batch(0, 16)).toBe(16);
   expect(batch(1, 16)).toBe(16);
-  expect(batch(2, 60)).toBeLessThan(60);
-  expect(batch(3, 30)).toBeLessThan(16);
-  expect(batch(4, 2)).toBe(2);
-  expect(batch(5, 16)).toBe(16);
+  expect(batch(2, 20)).toBe(20);
+  expect(batch(3, 12)).toBe(12);
+  expect(batch(4, 60)).toBeLessThan(60);
+  expect(batch(5, 30)).toBeLessThan(30);
+  expect(batch(6, 30)).toBeLessThan(16);
+  expect(batch(7, 2)).toBe(2);
+  expect(batch(8, 16)).toBe(16);
 });

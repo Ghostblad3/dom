@@ -35,9 +35,9 @@ export class QueryValues {
     this.version = version;
     this.state = "recording";
     this.count = 0;
-    // A busy version predicts another. Still scan twice so a refill and two
-    // follow-up queries never pay to rebuild an index they immediately discard.
-    this.indexAfter = this.exactReads >= INDEX_COST ? 2 : COLD_SCANS;
+    // One busy version can be followed by a short burst. Reduce the scan
+    // budget in steps (40, 20, 2) and reset it after any quiet version.
+    this.indexAfter = this.exactReads >= INDEX_COST ? Math.max(2, this.indexAfter - INDEX_COST) : COLD_SCANS;
     this.exactReads = 0;
     this.exactIndex = null;
     return true;
