@@ -88,7 +88,7 @@ export class NodeList {
   static _static(items: readonly Node[]): NodeList {
     const list = new NodeList(null);
     const n = items.length;
-    for (let i = n - 1; i >= 0; i--) (list as unknown as Node[])[i] = items[i];
+    for (let i = 0; i < n; i++) (list as unknown as Node[])[i] = items[i];
     list.#length = n;
     return list;
   }
@@ -102,8 +102,7 @@ export class NodeList {
   static _staticFromImpls(items: readonly NodeImpl[]): NodeList {
     const list = new NodeList(null);
     const n = items.length;
-    // Writing the last index first sizes the elements store once instead of growing it per item.
-    for (let i = n - 1; i >= 0; i--) (list as unknown as Node[])[i] = items[i].node;
+    for (let i = 0; i < n; i++) (list as unknown as Node[])[i] = items[i].node;
     list.#length = n;
     return list;
   }
@@ -119,8 +118,6 @@ export class NodeList {
   #rebuild(): void {
     const self = this as unknown as Node[];
     const parent = this.#parent!;
-    // Touch the last index first so the elements store is sized once.
-    if (parent.childCount > 1) self[parent.childCount - 1] = parent.last!.node;
     let i = 0;
     for (let c = parent.first; c !== null; c = c.next) self[i++] = c.node;
     const old = this.#length;
