@@ -643,6 +643,10 @@ describe("repeated exact queries", () => {
     (_, i) => `<p data-testid="row-${i}">Row ${i}</p><input aria-label="Field ${i}">`,
   ).join("");
 
+  function warm(query: () => unknown) {
+    for (let i = 0; i < 50; i++) query();
+  }
+
   differential([
     {
       name: "preserves normalized duplicates, fresh results and non-default matching after warming the index",
@@ -650,7 +654,7 @@ describe("repeated exact queries", () => {
       run: (l, c) => {
         const out = [];
         for (const query of [l.queryAllByText, l.queryAllByTestId]) {
-          for (let i = 0; i < 20; i++) query(c, "Row match");
+          warm(() => query(c, "Row match"));
           // A caller can mutate its result without changing later results or their order.
           query(c, "Row match").reverse().pop();
           out.push(
@@ -670,11 +674,11 @@ describe("repeated exact queries", () => {
         <input id="native" aria-label="Shared">${rows}`,
       run: (l, c) => {
         const query = () => l.queryAllByLabelText(c, "Shared").map((el) => el.id);
-        for (let i = 0; i < 20; i++) query();
+        warm(query);
         const before = query();
         c.querySelector("label").firstChild.data = "Renamed";
         const edited = query();
-        for (let i = 0; i < 20; i++) query();
+        warm(query);
         const rebuilt = query();
         c.querySelector("#aria").remove();
         return [before, edited, rebuilt, query()];
@@ -685,13 +689,13 @@ describe("repeated exact queries", () => {
       html: rows,
       run: (l, c) => {
         const query = () => l.queryAllByTestId(c, "row-1");
-        for (let i = 0; i < 20; i++) query();
+        warm(query);
         const before = query().map((el) => el.textContent);
         const first = c.querySelector('[data-testid="row-0"]');
         // A live Attr write must invalidate the same cache as setAttribute.
         first.getAttributeNode("data-testid").value = "  row-1  ";
         const edited = query().map((el) => el.textContent);
-        for (let i = 0; i < 20; i++) query();
+        warm(query);
         const rebuilt = query().map((el) => el.textContent);
         first.removeAttribute("data-testid");
         return [before, edited, rebuilt, query().map((el) => el.textContent)];
@@ -719,8 +723,9 @@ describe("repeated exact queries", () => {
         // Check cold, rebuilding and indexed reads at each version, in both the outer and scoped roots.
         for (let step = 0; step < 16; step++) {
           const scope = step % 2 === 0 ? left : right;
-          const target =
-            scope.querySelectorAll("p")[((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 16) % 70];
+          const items = scope.querySelectorAll("p");
+          seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+          const target = items[(seed >>> 16) % items.length];
           switch (step % 4) {
             case 0:
               target.firstChild.data = " \u202FNew\tname ";
@@ -738,13 +743,14 @@ describe("repeated exact queries", () => {
               break;
           }
           for (const root of [c, scope]) {
-            const exactReads = Array.from({ length: 16 }, (_, i) =>
-              ids(l.queryAllByText(root, names[i % names.length])),
-            );
+            const read = (name: string) => ids(l.queryAllByText(root, name));
+            const cold = names.map(read);
+            warm(() => l.queryAllByText(root, "Repeat"));
             snapshots.push({
               step,
               root: root.id,
-              exactReads,
+              cold,
+              warm: names.map(read),
               ignore: ids(l.queryAllByText(root, "Repeat", { ignore: false })),
               selector: ids(l.queryAllByText(root, "Repeat", { selector: "p" })),
               fuzzy: ids(l.queryAllByText(root, "REPEAT", { exact: false })),
@@ -760,14 +766,14 @@ describe("repeated exact queries", () => {
       name: "does not index a live submit value introduced after warming the text index",
       html: rows,
       run: (l, c) => {
-        for (let i = 0; i < 20; i++) l.queryAllByText(c, "Row 0");
+        warm(() => l.queryAllByText(c, "Row 0"));
         const input = c.ownerDocument.createElement("input");
         input.type = "submit";
         input.id = "submit";
         let value = "Before";
         Object.defineProperty(input, "value", { get: () => value });
         c.append(input);
-        for (let i = 0; i < 20; i++) l.queryAllByText(c, "Before");
+        warm(() => l.queryAllByText(c, "Before"));
         const before = l.queryAllByText(c, "Before").map((el) => el.id);
         // The getter changes without any tree or attribute mutation to invalidate a cache.
         value = "After";

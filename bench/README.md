@@ -88,9 +88,9 @@ React + testing-library (unmodified development React 19; unmount and resets unt
   matching the changes in `dom/attr-toggle`.
 - `react/text-queries`: 10 each of `getByText`, `getByLabelText`, `getByTestId` over a mounted
   200-row tree (query time only).
-- `react/text-queries-after-edit-3` and `react/text-queries-after-edit-10` change one label
-  before each timed run and look up the new text. They run 3 or 10 queries of each kind
-  on the same 200 rows.
+- `react/text-queries-after-edit-N` changes one label before each timed run and looks up
+  the new text on the same 200 rows. Each run issues N queries of each kind. The counts
+  (3, 10, 13, 16, 20, 21, 30) cover short bursts, index build costs and longer batches.
 - `react/label-queries` looks up ten inputs by their wrapping labels and ten buttons by
   `aria-label`. `react/attribute-queries` finds ten inputs by placeholder and ten images by
   alt text on the same 200-row fixture.

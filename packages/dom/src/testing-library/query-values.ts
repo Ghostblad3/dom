@@ -1,9 +1,10 @@
 import { $version, derivedCache, type NodeImpl } from "@ctrl/dom/internal";
-import { normalizeText } from "../text-whitespace.ts";
 import { defaultNormalizer, type Matcher, type NormalizerFn, type textMatcher } from "./matches.ts";
 
 const MIN_INDEX_VALUES = 64;
-const MIN_EXACT_READS = 12;
+// On the 200-row React fixture, building the index costs about 20 buffer scans.
+const INDEX_COST = 20;
+const COLD_SCANS = 2 * INDEX_COST;
 
 // Store buffer positions in query order. A unique value needs no array.
 type ExactIndex = Map<string, number | number[]>;
@@ -18,6 +19,7 @@ export class QueryValues {
   private nodes: NodeImpl["node"][] = [];
   private strings: string[] = [];
   private exactReads = 0;
+  private indexAfter = COLD_SCANS;
   private exactIndex: ExactIndex | null = null;
 
   constructor(version: number) {
@@ -33,7 +35,9 @@ export class QueryValues {
     this.version = version;
     this.state = "recording";
     this.count = 0;
-    // Refill in place, but never reuse positions or read history from an older DOM version.
+    // A busy version predicts another. Still scan twice so a refill and two
+    // follow-up queries never pay to rebuild an index they immediately discard.
+    this.indexAfter = this.exactReads >= INDEX_COST ? 2 : COLD_SCANS;
     this.exactReads = 0;
     this.exactIndex = null;
     return true;
@@ -66,18 +70,20 @@ export class QueryValues {
   ): any[] {
     const { strings, nodes, count } = this;
     this.state = "used";
-    if (count >= MIN_INDEX_VALUES && typeof exactText === "string" && normalizer === defaultNormalizer) {
-      // Short bursts after an edit still scan; only sustained reads pay to normalize and hash.
-      const index = this.exactIndex ?? (++this.exactReads >= MIN_EXACT_READS ? this.buildExactIndex() : null);
-      if (index !== null) {
-        // Testing Library normalizes candidate values, not the search string.
-        const found = index.get(exactText);
-        if (typeof found === "number") out.push(nodes[found]);
-        else if (found !== undefined) {
-          for (let i = 0; i < found.length; i++) out.push(nodes[found[i]]);
-        }
-        return out;
+    if (
+      count >= MIN_INDEX_VALUES &&
+      typeof exactText === "string" &&
+      normalizer === defaultNormalizer &&
+      ++this.exactReads > this.indexAfter
+    ) {
+      this.exactIndex ??= this.buildExactIndex();
+      // Testing Library normalizes candidate values, not the search string.
+      const found = this.exactIndex.get(exactText);
+      if (typeof found === "number") out.push(nodes[found]);
+      else if (found !== undefined) {
+        for (let i = 0; i < found.length; i++) out.push(nodes[found[i]]);
       }
+      return out;
     }
     // Keep raw values for fuzzy matching and non-default whitespace options.
     for (let i = 0; i < count; i++) {
@@ -89,7 +95,7 @@ export class QueryValues {
   private buildExactIndex(): ExactIndex {
     const index: ExactIndex = new Map();
     for (let i = 0; i < this.count; i++) {
-      const key = normalizeText(this.strings[i]);
+      const key = defaultNormalizer(this.strings[i]);
       // Empty search strings bypass the buffer, so they cannot hit this index.
       if (key === "") continue;
       const prior = index.get(key);
@@ -97,7 +103,6 @@ export class QueryValues {
       else if (typeof prior === "number") index.set(key, [prior, i]);
       else prior.push(i);
     }
-    this.exactIndex = index;
     return index;
   }
 }
