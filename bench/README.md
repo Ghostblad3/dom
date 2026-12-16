@@ -128,6 +128,8 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
 - `dom/table-append` builds 500 rows with five cells each using `insertRow()` and
   `insertCell()`. Clearing the previous rows is untimed.
 - `dom/selector-siblings` checks `:first-child`, `:last-child` and `:only-of-type` on 500 spans.
+- `dom/selector-large` runs `Array.from(container.querySelectorAll("*"))` with 2,000 matches
+  to catch slowdowns when a NodeList grows past V8's fast initial index range.
 - Warm selector queries, attribute mutation + queries, 30-level capture/bubble propagation
   (10 dispatches) and MutationObserver streaming of 50 appends.
 - `dom/stylesheet-selectors` installs 500 component rules and checks the computed display of
