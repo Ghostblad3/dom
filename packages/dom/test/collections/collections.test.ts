@@ -228,6 +228,31 @@ describe("HTMLCollection — https://dom.spec.whatwg.org/#interface-htmlcollecti
     expect([...destination].map((el) => el.localName)).toEqual(["span", "p"]);
   });
 
+  test("children indices and counts stay live while draining a large mixed list", () => {
+    const root = document.createElement("div");
+    root.innerHTML = "<i></i> ".repeat(300);
+    const children = root.children;
+    const original = [...children];
+    const iterator = children[Symbol.iterator]();
+    expect(iterator.next().value).toBe(original[0]);
+    for (let i = 0; i < 180; i++) {
+      expect(children[0]).toBe(original[i]);
+      children[0].remove();
+    }
+    original[299].remove();
+    const end = document.createElement("b");
+    end.id = "end";
+    root.append(end);
+    expect(root.childElementCount).toBe(120);
+    expect(children.length).toBe(120);
+    expect(children.item(119)).toBe(end);
+    expect(children[120]).toBeUndefined();
+    expect(iterator.next().value).toBe(original[181]);
+    expect(children.namedItem("end")).toBe(end);
+    expect([...children]).toEqual([...original.slice(180, 299), end]);
+    expect(root.textContent).toBe(" ".repeat(300));
+  });
+
   test("children / getElementsByTagName are live and support item(), namedItem(), indices and iteration", () => {
     document.body!.innerHTML = '<div id="a"></div><span name="n"></span>';
     const children = document.body!.children;
