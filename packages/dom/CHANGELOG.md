@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.6](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.5...@ctrl/dom@0.5.6) (2026-12-16)
+
+
+### Bug Fixes
+
+* **dom:** Keep children indices live before length is read ([c6c6c74](https://github.com/scttcper/dom/commit/c6c6c7439fe0d4efc67f626008efdd3a7fe2029a))
+
+
+### Performance
+
+* **dom:** Avoid shifting large live children collections ([4471710](https://github.com/scttcper/dom/commit/4471710cde4db305518d053259cc302003527015))
+* **dom:** Speed up NodeList creation for common queries ([209617e](https://github.com/scttcper/dom/commit/209617e92fc770b093cccb67641a32f64a365d81))
+
 ## [0.5.5](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.4...@ctrl/dom@0.5.5) (2026-12-16)
 
 
