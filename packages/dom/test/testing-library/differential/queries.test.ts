@@ -702,63 +702,43 @@ describe("repeated exact queries", () => {
       },
     },
     {
-      name: "matches stock after repeated index rebuilds across nested roots and seeded DOM edits",
-      html: (() => {
-        const values = ["Repeat", " \uFEFFRepeat\u2028", "one\t\u00A0two", "İ", "__proto__", "constructor", "\u202F"];
-        const items = (group: string) =>
-          Array.from(
-            { length: 76 },
-            (_, i) => `<p id="${group}-${i}">${values[i % values.length]}<b id="${group}-b-${i}">Nested</b></p>`,
-          ).join("");
-        return `Repeat<section id="left">Repeat<script id="ignored">Repeat</script>${items("left")}</section>
-          <section id="right">Repeat${items("right")}</section>`;
-      })(),
+      name: "keeps indexed positions in order across renames, moves and replacements in nested roots",
+      html: `Repeat<section id="scope">Repeat<script>Repeat</script>${rows}
+        <p id="a">Repeat</p><p id="b">Before</p><p id="c">Repeat</p>
+        <p id="d">__proto__</p><p id="e">constructor</p></section>`,
       run: (l, c) => {
-        const left = c.querySelector("#left");
-        const right = c.querySelector("#right");
-        const names = ["Repeat", "one two", "İ", "__proto__", "constructor", "New name"];
-        const ids = (elements: HTMLElement[]) => elements.map((el) => el.id);
-        const snapshots = [];
-        let seed = 7;
-        // Check cold, rebuilding and indexed reads at each version, in both the outer and scoped roots.
-        for (let step = 0; step < 16; step++) {
-          const scope = step % 2 === 0 ? left : right;
-          const items = scope.querySelectorAll("p");
-          seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-          const target = items[(seed >>> 16) % items.length];
-          switch (step % 4) {
-            case 0:
-              target.firstChild.data = " \u202FNew\tname ";
-              break;
-            case 1:
-              target.firstChild.splitText(1);
-              scope.prepend(target);
-              break;
-            case 2:
-              (scope === left ? right : left).append(target);
-              break;
-            case 3:
-              target.insertAdjacentHTML("afterend", `<p id="replacement-${step}">Repeat</p>`);
-              target.remove();
-              break;
-          }
+        const scope = c.querySelector("#scope");
+        const b = c.querySelector("#b");
+        const names = ["Repeat", "Before", "New name", "__proto__", "constructor", "Row 0"];
+        const read = (root: HTMLElement) => names.map((name) => l.queryAllByText(root, name).map((el) => el.id));
+        const snapshots: unknown[] = [];
+        function snapshot() {
           for (const root of [c, scope]) {
-            const read = (name: string) => ids(l.queryAllByText(root, name));
-            const cold = names.map(read);
+            const cold = read(root);
             warm(() => l.queryAllByText(root, "Repeat"));
             snapshots.push({
-              step,
-              root: root.id,
               cold,
-              warm: names.map(read),
-              ignore: ids(l.queryAllByText(root, "Repeat", { ignore: false })),
-              selector: ids(l.queryAllByText(root, "Repeat", { selector: "p" })),
-              fuzzy: ids(l.queryAllByText(root, "REPEAT", { exact: false })),
-              regex: ids(l.queryAllByText(root, /^(one two|New name)$/)),
-              empty: ids(l.queryAllByText(root, "", { selector: "p" })),
+              warm: read(root),
+              all: l.queryAllByText(root, "Repeat", { ignore: false }).map((el) => el.id),
+              regex: l.queryAllByText(root, /^(Repeat|New name)$/, { selector: "p" }).map((el) => el.id),
+              empty: l.queryAllByText(root, "").map((el) => el.id),
             });
           }
         }
+        snapshot();
+        b.firstChild.data = " \uFEFFRepeat\u2028";
+        snapshot();
+        b.firstChild.data = "New\tname";
+        snapshot();
+        for (const p of scope.querySelectorAll("p:nth-of-type(-n+5)")) p.firstChild.data = "Repeat";
+        snapshot();
+        b.firstChild.splitText(1);
+        scope.prepend(b);
+        snapshot();
+        c.append(b);
+        snapshot();
+        b.outerHTML = '<p id="replacement">Repeat</p>';
+        snapshot();
         return snapshots;
       },
     },

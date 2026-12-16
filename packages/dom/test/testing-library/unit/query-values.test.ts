@@ -1,34 +1,29 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { implOf } from "../../../src/testing-library/helpers.ts";
 import { defaultNormalizer, textMatcher } from "../../../src/testing-library/matches.ts";
 import { QueryValues } from "../../../src/testing-library/query-values.ts";
 
-test("exact indexing favors sustained reads over isolated busy batches", () => {
+test("short batches scan, and a warmed index survives a rename", () => {
   const values = new QueryValues(0);
   const node = implOf(document.createElement("p"));
-  const match = textMatcher(true, "Row 0", defaultNormalizer);
+  const match = vi.fn(textMatcher(true, "Row 0", defaultNormalizer));
+  const query = () => values.collect(match, [], "Row 0", defaultNormalizer);
 
-  function batch(version: number, reads: number) {
+  for (let version = 0; version < 4; version++) {
     if (version) expect(values.reuse(version)).toBe(true);
-    for (let i = 0; i < 100; i++) values.add(`Row ${i}`, node);
+    for (let i = 0; i < 100; i++) values.add(`Row ${i + version * 100}`, node);
     values.finish();
-
-    let scans = 0;
-    const countScan: typeof match = (text, element) => {
-      if (text === "Row 0") scans++;
-      return match(text, element);
-    };
-    for (let i = 0; i < reads; i++) values.collect(countScan, [], "Row 0", defaultNormalizer);
-    return scans;
+    match.mockClear();
+    for (let i = 0; i < 16; i++) query();
+    expect(match).toHaveBeenCalledTimes(1600);
   }
 
-  expect(batch(0, 16)).toBe(16);
-  expect(batch(1, 16)).toBe(16);
-  expect(batch(2, 20)).toBe(20);
-  expect(batch(3, 12)).toBe(12);
-  expect(batch(4, 60)).toBeLessThan(60);
-  expect(batch(5, 30)).toBeLessThan(30);
-  expect(batch(6, 30)).toBeLessThan(16);
-  expect(batch(7, 2)).toBe(2);
-  expect(batch(8, 16)).toBe(16);
+  for (let i = 0; i < 50; i++) query();
+  expect(values.reuse(4)).toBe(true);
+  values.add("  Row\t0 ", node);
+  for (let i = 301; i < 400; i++) values.add(`Row ${i}`, node);
+  values.finish();
+  match.mockClear();
+  expect(query()).toEqual([node.node]);
+  expect(match).not.toHaveBeenCalled();
 });
