@@ -93,6 +93,44 @@ function liveChildren(id: string, count: number, mixed = false): Workload {
 
 export const domWorkloads: Workload[] = [
   {
+    id: "dom/shadow-slot-rename",
+    title: "Rename a slot and redistribute light children in a 250-slot shadow tree",
+    kind: "dom",
+    // happy-dom does not expose the expected assignedSlot after a slot rename.
+    configs: ["jsdom", "ctrl-dom"],
+    iterations: 60,
+    warmup: 15,
+    setup({ document }) {
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = host.attachShadow({ mode: "open" });
+      root.innerHTML =
+        `<section>${Array.from({ length: 250 }, (_, i) => `<slot name="part-${i}"></slot>`).join("")}</section>` +
+        '<slot name="part-0"></slot>';
+      host.innerHTML = Array.from({ length: 250 }, (_, i) => `<span slot="part-${i}"></span>`).join("");
+      const first = root.querySelector("slot");
+      const fallback = root.lastChild;
+      const child = host.firstChild;
+      const last = root.firstChild.lastChild;
+      let renamed = false;
+      return {
+        run() {
+          renamed = !renamed;
+          first.name = renamed ? "unused" : "part-0";
+        },
+        verify() {
+          const winner = renamed ? fallback : first;
+          eq(child.assignedSlot, winner, "first matching slot");
+          eq(winner.assignedNodes()[0], child, "assigned child");
+          eq((renamed ? first : fallback).assignedNodes().length, 0, "inactive slot");
+          eq(last.assignedNodes()[0], host.lastChild, "unaffected assignment");
+        },
+        close() {
+          host.remove();
+        },
+      };
+    },
+  },
+  {
     id: "dom/create-4k",
     title: "Create 4,000 ordinary elements",
     kind: "dom",
