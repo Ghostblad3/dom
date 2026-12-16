@@ -47,6 +47,50 @@ const reactRootListeners = (
     return [type, options] as const;
   });
 
+function liveChildren(id: string, count: number, mixed = false): Workload {
+  return {
+    id,
+    title: `Remove ${count.toLocaleString("en-US")} elements through a live children collection${mixed ? " using mixed reads" : ""}, leaving text siblings`,
+    kind: "dom",
+    // Keep the large before/after probes from dominating the cross-engine suite.
+    configs: count > size ? ["ctrl-dom"] : undefined,
+    iterations: 16,
+    warmup: 4,
+    setup({ document }) {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const children = host.children;
+      const html = (mixed ? '<i name="row"></i> ' : "<i></i> ").repeat(count);
+      return {
+        beforeEach() {
+          host.innerHTML = html;
+          eq(children.length, count, "initial length");
+        },
+        run() {
+          if (mixed) {
+            for (let i = 0; i < count; i += 4) {
+              eq(children.length, count - i, "live length");
+              children[0].remove();
+              children.item(0).remove();
+              children.namedItem("row").remove();
+              children[Symbol.iterator]().next().value.remove();
+            }
+          } else {
+            for (let i = 0; i < count; i++) children[0].remove();
+          }
+        },
+        verify() {
+          eq(children.length, 0, "remaining elements");
+          eq(host.textContent.length, count, "remaining spaces");
+        },
+        close() {
+          host.remove();
+        },
+      };
+    },
+  };
+}
+
 export const domWorkloads: Workload[] = [
   {
     id: "dom/create-4k",
@@ -314,35 +358,9 @@ export const domWorkloads: Workload[] = [
       };
     },
   },
-  {
-    id: "dom/live-children",
-    title: "Remove 1,000 elements through a live children collection, leaving text siblings",
-    kind: "dom",
-    iterations: 16,
-    warmup: 4,
-    setup({ document }) {
-      const host = document.createElement("div");
-      document.body.append(host);
-      const children = host.children;
-      const html = "<i></i> ".repeat(size);
-      return {
-        beforeEach() {
-          host.innerHTML = html;
-          eq(children.length, size, "initial length");
-        },
-        run() {
-          for (let i = 0; i < size; i++) children[0].remove();
-        },
-        verify() {
-          eq(children.length, 0, "remaining elements");
-          eq(host.textContent.length, size, "remaining spaces");
-        },
-        close() {
-          host.remove();
-        },
-      };
-    },
-  },
+  liveChildren("dom/live-children", size),
+  liveChildren("dom/live-children-large", 16_000),
+  liveChildren("dom/live-children-mixed", 4_000, true),
   {
     id: "dom/deep-clone",
     title: "Deep-clone a 1,000-row subtree",

@@ -132,7 +132,10 @@ Per-node allocation rules:
 - **Live child collections:** single edits update the affected suffix of a materialized
   `childNodes` list. A read of `children` caches its elements on the parent. Tree mutations
   update that array for appends and removals at either end, and discard it for other edits.
-  A removed element must be released even if the collection is never read again.
+  Large front removals clear the removed slot and advance an offset. Indexed, named and
+  iterator reads use the offset without moving elements. The array compacts after half is
+  consumed or when a contiguous internal snapshot is needed. A removed element must be
+  released even if the collection is never read again.
 - **Exact-size small lists:** fragment child lists and the first six attributes use exact-size
   arrays (`new Array(n)`). For larger attribute lists, each copy reserves one additional slot
   until the list reaches 16 entries and switches to `push`. Removing an attribute compacts the

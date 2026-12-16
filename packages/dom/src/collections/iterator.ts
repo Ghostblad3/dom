@@ -14,29 +14,41 @@ interface Snapshotting {
   _snapshot(): ArrayLike<unknown>;
 }
 
+/** An indexed read that returns undefined only at the end of the collection. */
+type ReadMember = (list: ArrayLike<unknown>, index: number) => unknown;
+
 /** https://tc39.es/ecma262/#sec-%arrayiteratorprototype%.next, kind "value", over a collection. */
 export class CollectionIterator extends Iterator<unknown, undefined> {
   /** The collection, or null once exhausted ([[IteratedArrayLike]] set to undefined). */
   #list: ArrayLike<unknown> | null;
   #index: number;
-  /** Read items through `_snapshot()` instead of the collection's index accessors. */
-  #snapshot: boolean;
+  /** Use index accessors (false), a snapshot (true), or a custom indexed read. */
+  #read: boolean | ReadMember;
 
-  constructor(list: ArrayLike<unknown>, snapshot: boolean) {
+  constructor(list: ArrayLike<unknown>, read: boolean | ReadMember) {
     super();
     this.#list = list;
     this.#index = 0;
-    this.#snapshot = snapshot;
+    this.#read = read;
   }
 
   override next(): IteratorResult<unknown, undefined> {
     const list = this.#list;
     if (list !== null) {
       const i = this.#index;
-      const items = this.#snapshot ? (list as unknown as Snapshotting)._snapshot() : list;
-      if (i < items.length) {
-        this.#index = i + 1;
-        return { value: items[i], done: false };
+      const read = this.#read;
+      if (read === false || read === true) {
+        const items = read ? (list as unknown as Snapshotting)._snapshot() : list;
+        if (i < items.length) {
+          this.#index = i + 1;
+          return { value: items[i], done: false };
+        }
+      } else {
+        const value = read(list, i);
+        if (value !== undefined) {
+          this.#index = i + 1;
+          return { value, done: false };
+        }
       }
       this.#list = null;
     }

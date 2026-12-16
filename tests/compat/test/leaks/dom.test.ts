@@ -789,6 +789,19 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
     w.close();
   });
 
+  test("a large live children collection releases its removed first member without another read", async () => {
+    const w = createWindow();
+    onTestFinished(() => w.close());
+    const root = w.document.body!;
+    root.innerHTML = "<div></div> ".repeat(300);
+    const children = root.children;
+    const tracker = new Tracker();
+    expect(children.length).toBe(300);
+    tracker.track("first row", children[0]).remove();
+    expect(await tracker.alive()).toEqual({});
+    expect(children.length).toBe(299);
+  });
+
   test("a mounted root releases discarded getElementsBy collections and keeps held collections live", async () => {
     const w = createWindow();
     const root = w.document.body!;
