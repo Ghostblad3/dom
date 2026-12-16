@@ -114,6 +114,19 @@ describe("find slottables — https://dom.spec.whatwg.org/#find-slotables", () =
 });
 
 describe("find flattened slottables — https://dom.spec.whatwg.org/#find-flattened-slotables", () => {
+  differential("flattened reads follow fallback edits and return an independent list", (w) => {
+    const { el, root } = host(w, "<!--placeholder-->", '<slot></slot><slot name="a">before</slot>');
+    const slot = root.lastChild;
+    const read = () => slot.assignedNodes({ flatten: true });
+    const before = names(read());
+    el.innerHTML = '<b slot="a"></b>';
+    slot.textContent = "after";
+    read().pop();
+    const assigned = names(read());
+    el.firstChild.remove();
+    return { before, assigned, after: names(read()) };
+  });
+
   differential("step 5: an assigned slot is replaced by its own flattened slottables (nested shadow trees)", (w) => {
     const d = w.document;
     // outer host > inner host (in outer's shadow tree) whose light child is outer's slot.
@@ -141,6 +154,27 @@ describe("find flattened slottables — https://dom.spec.whatwg.org/#find-flatte
 });
 
 describe("assign slottables for a tree — https://dom.spec.whatwg.org/#assign-slotables-for-a-tree", () => {
+  test("a slot never appends children to an inherited array entry", () => {
+    const w = createWindow();
+    try {
+      const { el, root } = host(w, '<b slot="last"></b>', "<slot></slot>".repeat(17) + '<slot name="last"></slot>');
+      const inherited: unknown[] = [];
+      const previous = Object.getOwnPropertyDescriptor(Array.prototype, 17);
+      Object.defineProperty(Array.prototype, 17, { value: inherited, writable: true, configurable: true });
+      try {
+        root.firstChild.name = "unused";
+        root.firstChild.name = "";
+      } finally {
+        if (previous) Object.defineProperty(Array.prototype, 17, previous);
+        else Reflect.deleteProperty(Array.prototype, 17);
+      }
+      expect(inherited).toHaveLength(0);
+      expect(root.lastChild.assignedNodes()).toEqual([el.firstChild]);
+    } finally {
+      w.close();
+    }
+  });
+
   differential("seeded mixed edits keep live and detached slots consistent across two hosts", (w) => {
     const d = w.document;
     const hosts = [0, 1].map(() => d.body.appendChild(d.createElement("div")));

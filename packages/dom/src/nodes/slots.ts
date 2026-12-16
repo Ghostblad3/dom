@@ -123,8 +123,9 @@ export function findSlottables(slot: NodeImpl): NodeImpl[] {
 export function findFlattenedSlottables(slot: NodeImpl): NodeImpl[] {
   const result: NodeImpl[] = [];
   if ((treeRoot(slot).flags & F_SHADOW_ROOT) === 0) return result;
-  let slottables = findSlottables(slot);
-  if (slottables.length === 0) {
+  // Mutations already maintain the assigned list. Only fallback content needs a fresh walk.
+  let slottables = assignedNodesOf.get(slot);
+  if (slottables === undefined) {
     slottables = [];
     for (let c = slot.first; c !== null; c = c.next) if (isSlottable(c)) slottables.push(c);
   }
@@ -139,29 +140,15 @@ export function findFlattenedSlottables(slot: NodeImpl): NodeImpl[] {
 }
 
 /** https://dom.spec.whatwg.org/#assign-slotables */
-export function assignSlottables(slot: NodeImpl): void {
-  updateSlotAssignment(slot, findSlottables(slot));
-}
-
-function updateSlotAssignment(slot: NodeImpl, slottables: NodeImpl[]): void {
+export function assignSlottables(slot: NodeImpl, slottables = findSlottables(slot)): void {
   const old = assignedNodesOf.get(slot) ?? EMPTY;
-  let identical = old.length === slottables.length;
-  if (identical) {
-    for (let i = 0; i < old.length; i++) {
-      if (old[i] !== slottables[i]) {
-        identical = false;
-        break;
-      }
-    }
-  }
-  if (!identical) {
-    signalSlotChange(slot);
-    // An earlier slot in this pass may already have claimed a moved node. Clear only
-    // back-references that still point here.
-    if (old.length !== 0) {
-      const kept = new Set(slottables);
-      for (const n of old) if (assignedSlotOf.get(n) === slot && !kept.has(n)) assignedSlotOf.delete(n);
-    }
+  if (old.length === slottables.length && old.every((node, i) => node === slottables[i])) return;
+
+  signalSlotChange(slot);
+  // An earlier slot in tree order may have already claimed a moved child.
+  if (old.length !== 0) {
+    const kept = new Set(slottables);
+    for (const node of old) if (assignedSlotOf.get(node) === slot && !kept.has(node)) assignedSlotOf.delete(node);
   }
   if (slottables.length === 0) assignedNodesOf.delete(slot);
   else assignedNodesOf.set(slot, slottables);
@@ -177,36 +164,29 @@ export function assignSlottablesForTree(root: NodeImpl): void {
     for (let n: NodeImpl | null = root; n !== null; n = nextInTree(n, root)) if (isSlot(n)) assignSlottables(n);
     return;
   }
-  // Don't allocate an index or an array of slots for a tree with at most one slot.
-  let first: NodeImpl | null = null;
-  let slots: NodeImpl[] | undefined;
+  // Only the first slot of each name receives children. Keep duplicates in tree
+  // order too, so they lose any old assignment and signal in the right order.
+  type Assignment = { slot: NodeImpl; nodes: NodeImpl[] | undefined };
+  const slots: Assignment[] = [];
   for (let n = root.first; n !== null; n = nextInTree(n, root)) {
-    if (!isSlot(n)) continue;
-    if (first === null) first = n;
-    else (slots ??= [first]).push(n);
+    if (isSlot(n)) slots.push({ slot: n, nodes: undefined });
   }
-  if (slots === undefined) {
-    if (first !== null) assignSlottables(first);
-    return;
-  }
+  if (slots.length === 0) return;
+  if (slots.length === 1) return assignSlottables(slots[0].slot);
 
-  // This index is local to the pass: each light child looks up its slot once, rather than
-  // each slot scanning all of the host's children. Walking the host preserves child order.
-  const firstByName = new Map<string, number>();
-  // Named slots with no matches (including duplicates) do not need an array of their own.
-  const assigned: (NodeImpl[] | undefined)[] = new Array(slots.length);
-  for (let i = 0; i < slots.length; i++) {
-    const name = slotName(slots[i]);
-    if (!firstByName.has(name)) firstByName.set(name, i);
+  const firstByName = new Map<string, Assignment>();
+  for (const entry of slots) {
+    const name = slotName(entry.slot);
+    if (!firstByName.has(name)) firstByName.set(name, entry);
   }
   for (let c: NodeImpl | null = host.first; c !== null; c = c.next) {
     if (!isSlottable(c)) continue;
-    const i = firstByName.get(slottableName(c));
-    if (i !== undefined) (assigned[i] ??= []).push(c);
+    const entry = firstByName.get(slottableName(c));
+    if (entry === undefined) continue;
+    if (entry.nodes === undefined) entry.nodes = [c];
+    else entry.nodes.push(c);
   }
-  // Apply assignments in shadow tree order to preserve slotchange order. A later duplicate
-  // can have an empty new assignment but still need to lose the children it held before.
-  for (let i = 0; i < slots.length; i++) updateSlotAssignment(slots[i], assigned[i] ?? EMPTY);
+  for (const { slot, nodes } of slots) assignSlottables(slot, nodes ?? EMPTY);
 }
 
 /** https://dom.spec.whatwg.org/#assign-a-slot */
