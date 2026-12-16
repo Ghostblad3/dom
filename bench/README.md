@@ -1,7 +1,7 @@
 # Benchmarks
 
 @ctrl/dom vs **jsdom** and **happy-dom**, including stock `@testing-library/*` on both.
-Node DOMs only.
+Run under Node or Bun.
 
 ## Run
 
@@ -19,6 +19,19 @@ pnpm build                                   # bundle packages/*/dist
 pnpm bench --workloads startup/              # startup timings
 
 ```
+
+For Bun, build first and launch the runner with Bun so each worker uses the same executable.
+The ctrl-dom modes use `@ctrl/dom/register`. Reports include the Bun version, use a `bun-`
+filename prefix and omit V8 allocation and GC counters. Heap and peak RSS are still measured.
+
+```sh
+bun bench/run.ts --workloads dom/create-4k,react/form
+```
+
+The jsdom worker loads jsdom's installed undici when Bun's built-in version lacks
+`interceptors.decompress`. The timed import includes that cost. The alias applies only
+in that worker. [Carbon](../downstream/carbon/README.md) uses Bun's test runner with
+its own pinned jsdom.
 
 Git-ignored results: `bench/results/<date>-<name>.md` (tables) and `.json` (all raw samples).
 Copy numbers worth keeping into a doc.
@@ -838,6 +851,27 @@ process-tree RSS was essentially unchanged (2,974 → 2,975 MiB). Wall times ove
 failed on both builds. Toast failed once here and passed three reruns of that file
 on each build.
 
+**Indexed collections on Bun** (2026-12-15). Adding a numeric getter to a prototype after
+creating its first instance slowed unrelated arrays in the same process. In a standalone
+reproduction, shifting 2,000 objects off an array went from ~0.04 ms to ~5.3 ms after
+`Object.defineProperty(C.prototype, 0, { get() { return 1 } })` following `new C()`.
+Defining the getter first kept the fast path even after adding more indices.
+
+Bun now installs index zero before the first collection instance. The other getters
+still install on demand. Computed NodeLists use the table on their shared prototype.
+Five alternating pairs of fresh processes ran `dom/live-children` with 8 warmups and 25
+iterations. Times are medians [min–max] in ms for 1,000 front removals. Memory is median
+post-GC heap and peak RSS in MiB.
+
+| Runtime | Before | After | Heap | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Bun 1.4.5 | 1.469 [1.411–1.562] | 0.083 [0.081–0.091] | 10.57 → 10.50 | 93 → 90 |
+| Bun canary 398997924 | 1.370 [1.363–1.408] | 0.078 [0.075–0.082] | 10.73 → 10.65 | 87 → 85 |
+| Node 26.15.0 | 0.127 [0.124–0.127] | 0.125 [0.123–0.127] | 22.61 → 22.63 | 145 → 149 |
+
+On both Bun stable and Node, `react/form-100-rerender` and `react/fill-10-submit`
+had overlapping timing ranges across builds.
+
 **Live child collections** (2026-12-11). An insert or removal before the last child
 used to rewrite every `childNodes` index. Walking back from the new length lets an edit before a fixed
 footer skip all the earlier rows. A separate cost showed up in `children[0].remove()`.
@@ -1121,6 +1155,25 @@ React rendering 200 fields.
 
 Left alone: validation reads attributes across 200 fields per keystroke (12% ours), and React
 sets `selected` on every option when rerendering a 1,000-option select.
+
+**React's development build and Bun** (2026-12-15, Bun 1.4.5, React 19.3.1).
+
+Bun keeps its native `Object.defineProperty` during `installGlobals`. The V8 optimization
+below adds a wrapper call and a WeakMap lookup for keyed props. In a focused test mounting
+150 keyed inputs 600 times, keeping React's own accessors reduced median time from 138 to
+123 ms on stable and from 124 to 110 ms on canary 398997924.
+
+The broader workloads saw smaller changes. Seven interleaved pairs of fresh processes ran
+the old and new builds with `ctrl-dom-full`, 10 warmups and 35 verified iterations each.
+Times are medians [min–max] in ms. Memory columns show median post-GC heap and peak RSS
+in MiB, shared → native. The timing ranges overlap for all four workloads.
+
+| Workload | Shared | Native | Heap | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| `react/keyed-list-1000` | 4.61 [4.54–4.70] | 4.62 [4.57–4.69] | 13.99 → 13.91 | 163 → 162 |
+| `react/form-100-rerender` | 1.88 [1.82–1.97] | 1.84 [1.77–1.85] | 12.45 → 12.43 | 158 → 157 |
+| `react/fill-10-submit` | 3.08 [3.03–3.21] | 3.04 [2.98–3.12] | 15.51 → 15.48 | 143 → 147 |
+| `react/optional-props` | 1.34 [1.27–1.37] | 1.28 [1.24–1.39] | 13.20 → 13.06 | 135 → 131 |
 
 **React's development build and V8** (2026-11-21, React 19.3.1, Node 26.13.1).
 `node --expose-gc --log-ic --log-deopt --logfile=<file>

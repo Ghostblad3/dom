@@ -81,6 +81,7 @@ Unmodified test suites from real projects:
 | [React Aria](downstream/react-aria/README.md) (Jest, jsdom 26.1.0) | 15.5 s · 959 MiB | 10.5 s · 854 MiB | **9.0 s** · 930 MiB |
 | [Sentry](downstream/sentry/README.md) (Jest, jsdom 30.1.1) | 160.2 s · 3.4 GiB | 106.5 s · 2.6 GiB | **103.4 s** · 3.0 GiB |
 | [React Hook Form](downstream/react-hook-form/README.md) (Jest, jsdom 26.1.0) | 6.9 s · 516 MiB | 3.8 s · 422 MiB | **2.3 s** · 379 MiB |
+| [Carbon Components Svelte](downstream/carbon/README.md) (Bun, jsdom 30.1.3) | 24.1 s · 1000 MiB | **15.0 s** · 839 MiB | — |
 | [React Router](downstream/react-router/README.md) (Jest, jsdom 26.1.0) | 18.6 s · 938 MiB | 11.3 s · 1.3 GiB | **10.0 s** · 1.1 GiB |
 
 <sub>Wall time · peak memory (RSS) of each project's unmodified test suite at a pinned commit. Each project's page has the details.</sub>
@@ -105,12 +106,13 @@ guide). Three options cut that overhead:
 Ported upstream suites for Testing Library, user-event, jest-dom, dom-accessibility-api, html5lib,
 web-platform-tests, and css-tokenizer-tests all pass.
 
-We also run unmodified suites from seven projects:
+We also run unmodified suites from eight projects:
 [Base UI](downstream/base-ui/README.md), [Radix Primitives](downstream/radix/README.md),
 [React Aria](downstream/react-aria/README.md), [Sentry](downstream/sentry/README.md),
 [TanStack Query](downstream/tanstack-query/README.md),
-[React Hook Form](downstream/react-hook-form/README.md), and
-[React Router](downstream/react-router/README.md). Out of ~47,000 tests, the remaining differences
+[React Hook Form](downstream/react-hook-form/README.md),
+[Carbon Components Svelte](downstream/carbon/README.md), and
+[React Router](downstream/react-router/README.md). Out of ~60,000 tests, the remaining differences
 from jsdom fall into four buckets:
 
 - **Timing races:** tests that schedule a 0 ms timer and assume it fires before `render()` resolves.

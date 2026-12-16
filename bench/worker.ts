@@ -1,19 +1,10 @@
-// One bench sample: a fresh Node process runs one workload under one configuration and prints
+// One bench sample: a fresh Node or Bun process runs one workload under one configuration and prints
 // a single `@@RESULT <json>` line. Spawned by bench/run.ts with --expose-gc.
 //
 //   node --expose-gc bench/worker.ts <workload-id> <config> [iterations] [warmup]
 
 import { GCProfiler, getHeapStatistics } from "node:v8";
-import {
-  isConfig,
-  prepare,
-  installDom,
-  loadEnv,
-  domSpecifier,
-  dynamicImport,
-  hostNow,
-  type ConfigName,
-} from "./lib/configs.ts";
+import { isConfig, prepare, installDom, loadEnv, importDom, hostNow, type ConfigName } from "./lib/configs.ts";
 import { findWorkload } from "./workloads/index.ts";
 import type { Workload, StartupWorkload } from "./workloads/types.ts";
 
@@ -66,7 +57,7 @@ async function runStartup(
   await prepare(config);
   if (w.id === "startup/import") {
     const t = hostNow();
-    const mod = await dynamicImport(domSpecifier(config));
+    const mod = await importDom(config);
     const ms = hostNow() - t;
     if (Object.keys(mod).length === 0) throw new Error("verify: DOM module has no exports");
     return { ok: true, workload: w.id, config, times: [ms], medianMs: ms, meanMs: ms, extra: {} };
@@ -142,27 +133,30 @@ async function runWorkload(w: Workload, config: ConfigName, iterations: number, 
   const costs: ReturnType<typeof gcCosts>[] = [];
   for (let i = 0; i < warmup + iterations; i++) {
     await inst.beforeEach?.();
-    const profiler = new GCProfiler();
-    const usedStart = getHeapStatistics().used_heap_size;
-    profiler.start();
+    // Bun exposes node:v8 stubs. Omit unsupported allocation and GC counters.
+    const profiler = process.versions.bun ? undefined : new GCProfiler();
+    const usedStart = profiler ? getHeapStatistics().used_heap_size : 0;
+    profiler?.start();
     const t0 = hostNow();
     const result = await inst.run();
     const dt = hostNow() - t0;
-    const profile = profiler.stop() as { statistics: GCStat[] } | undefined;
-    const usedEnd = getHeapStatistics().used_heap_size;
+    const profile = profiler?.stop() as { statistics: GCStat[] } | undefined;
+    const usedEnd = profiler ? getHeapStatistics().used_heap_size : 0;
     await inst.verify(result);
     await inst.afterEach?.();
     if (i >= warmup) {
       times.push(dt);
-      costs.push(gcCosts(profile?.statistics ?? [], usedStart, usedEnd));
+      if (profiler) costs.push(gcCosts(profile?.statistics ?? [], usedStart, usedEnd));
     }
   }
   const extra: Record<string, number> = { ...(await inst.extra?.()) };
   // Medians per timed iteration (see gcCosts).
-  extra.allocMB = median(costs.map((c) => c.allocMB));
-  extra.gcMs = median(costs.map((c) => c.gcMs));
-  extra.scavenges = median(costs.map((c) => c.scavenges));
-  extra.majorGCs = median(costs.map((c) => c.majorGCs));
+  if (costs.length) {
+    extra.allocMB = median(costs.map((c) => c.allocMB));
+    extra.gcMs = median(costs.map((c) => c.gcMs));
+    extra.scavenges = median(costs.map((c) => c.scavenges));
+    extra.majorGCs = median(costs.map((c) => c.majorGCs));
+  }
   // Memory is read with the workload's fixture still alive, then the fixture is closed.
   const mem = memory();
   await inst.close?.();

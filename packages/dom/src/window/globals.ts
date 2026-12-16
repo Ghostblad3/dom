@@ -234,7 +234,9 @@ export function installGlobals(window: Window, target: Record<PropertyKey, unkno
   // React's per-object accessors share one pair (shared-accessors.ts). A target that is not a
   // realm's global (a plain object) has no `Object` to wrap.
   const realmObject = target.Object as ObjectConstructor | undefined;
-  const unshareAccessors = realmObject === undefined ? null : shareAccessors(realmObject);
+  // Sharing avoids V8 dictionary transitions. Bun's JavaScriptCore renders keyed
+  // elements faster with React's own accessors (bench/README.md).
+  const unshareAccessors = realmObject === undefined || process.versions.bun ? null : shareAccessors(realmObject);
   // React's development build skips its DevTools bookkeeping (devtools-console.ts).
   const showDevtoolsConsole = hideDevtoolsConsole(target.console as object | undefined);
 

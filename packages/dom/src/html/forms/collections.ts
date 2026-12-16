@@ -13,8 +13,8 @@ import type { NodeImpl } from "../../nodes/NodeImpl.ts";
 import type { Element } from "../../nodes/Element.ts";
 import type { Node } from "../../nodes/Node.ts";
 import { HTMLCollection, withNamedProperties } from "../../collections/HTMLCollection.ts";
-import { ensureIndexGetters, indexGetterTable } from "../../collections/indexed.ts";
-import { NodeList } from "../../collections/NodeList.ts";
+import { ensureIndexGetters } from "../../collections/indexed.ts";
+import { NodeList, nodeListIndices } from "../../collections/NodeList.ts";
 import { T } from "../../nodes/tags.ts";
 import { firstElementChild, nextElementInTree } from "../../nodes/traverse.ts";
 import { attr, flushBlankedName } from "../../nodes/attributes.ts";
@@ -71,10 +71,7 @@ abstract class ComputedNodeList extends NodeList {
   }
 }
 
-const nodeListIndex = indexGetterTable(ComputedNodeList.prototype, (self, i) => {
-  const items = (self as ComputedNodeList)._snapshot();
-  return i < items.length ? items[i] : undefined;
-});
+const nodeListIndex = nodeListIndices(ComputedNodeList.prototype);
 
 /** Live NodeList of the label elements associated with a labelable element. */
 export class LabelsNodeList extends ComputedNodeList {

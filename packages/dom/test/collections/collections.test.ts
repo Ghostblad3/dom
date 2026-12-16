@@ -11,7 +11,7 @@
  *   - indexed iterable interfaces — https://webidl.spec.whatwg.org/#es-iterable
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { NodeList, HTMLCollection, type Document } from "@ctrl/dom";
+import { NodeList, HTMLCollection, type Document, type HTMLInputElement } from "@ctrl/dom";
 import { createTestWindow } from "../create-test-window.ts";
 import { $mode } from "../../src/keys.ts";
 
@@ -146,6 +146,21 @@ describe("NodeList — https://dom.spec.whatwg.org/#interface-nodelist", () => {
     ).toEqual(["1", "2", "3"]);
     expect([...NodeList.prototype.values.call({ length: 2, 0: "x", 1: "y" } as never)]).toEqual(["x", "y"]);
     expect(() => NodeList.prototype.values.call(null as never)).toThrow(TypeError);
+  });
+
+  test("computed NodeLists share growing index getters without leaking members between lists", () => {
+    const body = document.body!;
+    body.innerHTML = '<input id="field">' + '<label for="field"></label><input name="field">'.repeat(80);
+    const fields = document.getElementsByName("field");
+    const labels = (body.firstChild as HTMLInputElement).labels!;
+    expect(fields.length).toBe(80);
+    expect(labels.length).toBe(80);
+    expect(fields[79]).toBe(body.lastChild);
+    expect(labels[79]).toBe(fields[79].previousSibling);
+    body.removeChild(labels[0]);
+    expect(labels[79]).toBeUndefined();
+    expect(fields[79]).toBe(body.lastChild);
+    expect(body.childNodes[1]).toBe(fields[0]);
   });
 
   test("querySelectorAll returns a static NodeList", () => {

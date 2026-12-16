@@ -1,4 +1,4 @@
-// `pnpm bench`: run workloads × configurations, one fresh Node process per sample, configs
+// `pnpm bench`: run workloads × configurations, one fresh Node or Bun process per sample, configs
 // interleaved (rotated every sample), verify every result, report time + memory.
 //
 //   pnpm bench                                  all workloads, default configs, 5 samples
@@ -169,10 +169,10 @@ function version(pkg: string): string {
 
 const date = new Date().toISOString().slice(0, 10);
 const meta: Record<string, string> = {
-  name: `${date}-${flags.name}`,
+  name: `${date}-${process.versions.bun ? "bun-" : ""}${flags.name}`,
   date: new Date().toISOString(),
   machine: `${cpus()[0]?.model ?? "?"} × ${cpus().length}, ${(totalmem() / 2 ** 30).toFixed(0)} GB, ${platform()} ${release()}`,
-  node: process.version,
+  ...(process.versions.bun ? { bun: process.versions.bun } : { node: process.version }),
   versions: [
     "jsdom",
     "happy-dom",

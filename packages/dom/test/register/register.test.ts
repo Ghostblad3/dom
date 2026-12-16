@@ -164,7 +164,7 @@ const bun = spawnSync("bun", ["--version"], { encoding: "utf8" });
 describe.skipIf(bun.status !== 0)("bun test — https://bun.com/docs/cli/test", () => {
   test("bunfig.toml preload: render, user-event and jest-dom matchers via bun's expect.extend; auto cleanup", () => {
     const { status, output } = run("bun", ["test", "./signup.test.tsx", "./second.test.ts"], `${fixtures}bun`);
-    expect(output).toMatch(/ 4 pass/);
+    expect(output).toMatch(/ 6 pass/);
     expect(status, output).toBe(0);
   });
 

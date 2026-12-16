@@ -34,7 +34,7 @@ import type { Element } from "../nodes/Element.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import { attr } from "../nodes/attributes.ts";
 import { nextElementInTree } from "../nodes/traverse.ts";
-import { ensureIndexGetters, indexGetterTable, isArrayIndex, type IndexGetterTable } from "./indexed.ts";
+import { ensureIndexGetters, lazyIndexGetterTable, isArrayIndex } from "./indexed.ts";
 import { CollectionIterator, defineCollectionIterator, iterableTarget } from "./iterator.ts";
 import { $children, $coll, $impl, $items, $treeVersion, $version } from "../keys.ts";
 
@@ -66,7 +66,7 @@ export class HTMLCollection {
   /** @internal Use the static factories or a subclass. `structural`: see the module comment. */
   constructor(root: NodeImpl, childrenOnly = false, filter: ElementFilter | null = null, structural = false) {
     Object.defineProperty(this, $coll, { value: new CollectionState(root, childrenOnly, filter, structural) });
-    if (table === null) table = indexGetterTable(HTMLCollection.prototype, tableItem, 256);
+    ensureIndexGetters(table, 256);
   }
 
   /**
@@ -125,17 +125,17 @@ export class HTMLCollection {
         s.children = children;
         s.root.flags |= F_CHILD_ELEMENTS;
       }
-      if (children.length > table!.count) ensureIndexGetters(table!, children.length);
+      if (children.length > table.count) ensureIndexGetters(table, children.length);
       return children;
     }
     const items = descendantMembers(this);
-    if (items.length > table!.count) ensureIndexGetters(table!, items.length);
+    if (items.length > table.count) ensureIndexGetters(table, items.length);
     return items;
   }
 
   get length(): number {
     const n = this._snapshot().length;
-    if (n > table!.count) ensureIndexGetters(table!, n);
+    if (n > table.count) ensureIndexGetters(table, n);
     return n;
   }
 
@@ -222,8 +222,7 @@ const values = {
 
 defineCollectionIterator(HTMLCollection, values, false);
 
-/** Created on first construction so importing the module costs nothing. */
-let table: IndexGetterTable | null = null;
+const table = lazyIndexGetterTable(HTMLCollection.prototype, tableItem);
 
 function tableItem(self: object, i: number): unknown {
   const items = (self as HTMLCollection)._snapshot();
@@ -232,7 +231,7 @@ function tableItem(self: object, i: number): unknown {
 
 /** @internal Make sure prototype index getters cover `n` items (subclasses that override both `_snapshot` and `length`). */
 export function ensureCollectionIndexGetters(n: number): void {
-  if (table !== null) ensureIndexGetters(table, n);
+  if (table.count > 0) ensureIndexGetters(table, n);
 }
 
 /**

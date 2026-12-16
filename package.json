@@ -29,6 +29,7 @@
     "compare": "node comparison/run.ts",
     "compare:report": "node comparison/report.ts",
     "downstream:base-ui": "node downstream/base-ui/run.ts",
+    "downstream:carbon": "node downstream/carbon/run.ts",
     "downstream:radix": "node downstream/radix/run.ts",
     "downstream:sentry": "node downstream/sentry/run.ts",
     "downstream:react-aria": "node downstream/react-aria/run.ts",

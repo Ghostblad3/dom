@@ -10,7 +10,7 @@ import { DeclBlock } from "./declarations.ts";
 import { CSSStyleDeclaration } from "./CSSStyleDeclaration.ts";
 import { computedValue, computedValueCanonical, customPropertyNames } from "./cascade.ts";
 import { computedPropertyNames } from "./properties.ts";
-import { indexGetterTable, ensureIndexGetters, type IndexGetterTable } from "../collections/indexed.ts";
+import { lazyIndexGetterTable, ensureIndexGetters } from "../collections/indexed.ts";
 import { $el, $impl, $pseudo, $readonly } from "../keys.ts";
 
 // All computed declarations read from the cascade. Their inherited, read-only block stays empty.
@@ -32,18 +32,13 @@ export class CSSComputedStyleDeclaration extends CSSStyleDeclaration {
     this[$el] = el;
     this[$pseudo] = pseudo;
     this[$readonly] = true;
-    if (table === null)
-      table = indexGetterTable(
-        CSSComputedStyleDeclaration.prototype,
-        (self, i) => (self as CSSComputedStyleDeclaration).item(i),
-        computedPropertyNames().length,
-      );
+    if (table.count <= 1) ensureIndexGetters(table, computedPropertyNames().length);
   }
 
   override get length(): number {
     if (this[$pseudo] === INVALID) return 0;
     const n = computedPropertyNames().length + customNames(this[$el], this[$pseudo]).length;
-    if (table !== null && n > table.count) ensureIndexGetters(table, n);
+    if (n > table.count) ensureIndexGetters(table, n);
     return n;
   }
 
@@ -80,7 +75,9 @@ export class CSSComputedStyleDeclaration extends CSSStyleDeclaration {
   override _syncIndices(): void {}
 }
 
-let table: IndexGetterTable | null = null;
+const table = lazyIndexGetterTable(CSSComputedStyleDeclaration.prototype, (self, i) =>
+  (self as CSSComputedStyleDeclaration).item(i),
+);
 
 /** Marker for unsupported pseudo-elements: an empty declaration (https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle step 4). */
 const INVALID = "\0invalid";

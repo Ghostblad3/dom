@@ -84,12 +84,12 @@ still work; navigation is still a no-op). `modern` and standalone `createWindow(
   `undefined` as `this`.
 - **No named access on `window` or `Document`:** `window.myId` and `document.myForm` are not
   implemented (use `getElementById` / Testing Library queries).
-- **Wrapped `Object.defineProperty`:** When installed on a global (`installGlobals`),
+- **Wrapped `Object.defineProperty`:** When installed on a Node.js global (`installGlobals`),
   `Object.defineProperty` wraps two per-instance React accessors — the dev-mode `key` warning getter
   on props and React's value tracker on `<input>`/`<textarea>` — behind shared accessor functions to
   avoid V8 dictionary-mode transitions. Behavior and warnings are unchanged, but the property
   descriptor returns the shared wrapper function and `Object.defineProperty.toString()` is not
-  native code.
+  native code. Bun keeps the native function and React’s original accessors.
 - **DevTools console extensions:** While installed on a global (unless a Node inspector is attached),
   `console.createTask` and `console.timeStamp` are hidden on Node's global `console` so React's dev
   build skips per-element DevTools task logging (Vitest and Jest consoles omit these already).

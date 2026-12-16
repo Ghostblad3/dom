@@ -30,7 +30,7 @@
     },
     "bench": {
       "entry": ["startup-snapshot.ts"],
-      "ignoreDependencies": ["@testing-library/.+"]
+      "ignoreDependencies": ["@testing-library/.+", "undici"]
     },
     "comparison": {
       "entry": ["suite.config.ts", "lib/*-{reporter,setup,worker}.{ts,cjs}"],

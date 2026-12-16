@@ -13,6 +13,7 @@ open and fixed failure clusters (`TRIAGE.md`) and standalone repros (`repros/`).
 | [react-hook-form](react-hook-form/) | Jest | react-hook-form `Web` project |
 | [react-router](react-router/) | Jest (native ESM) | remix-run/react-router `packages/react-router` |
 | [react-aria](react-aria/) | Jest (Yarn) | adobe/react-spectrum `react-aria`, `react-aria-components` |
+| [carbon](carbon/) | Bun canary | carbon-design-system/carbon-components-svelte Svelte 5 DOM tests |
 | [sentry](sentry/) | Jest | getsentry/sentry frontend |
 
 ## Run
@@ -34,6 +35,8 @@ Run one suite at a time and nothing else heavy alongside: the runs are measureme
 | `jsdom` | upstream's config, unchanged | stock, from upstream's lockfile |
 | `ctrl-dom` | @ctrl/dom: `ctrlDom({ testingLibrary: false })` (Vitest), `testEnvironment: "@ctrl/dom-jest-environment"` (Jest) | stock |
 | `ctrl-dom-full` | @ctrl/dom: `ctrlDom()` (Vitest), `preset: "@ctrl/dom"` (Jest) | ours for `@testing-library/{react,dom,user-event,jest-dom}` |
+
+Carbon compares only `jsdom` and `ctrl-dom` with stock Svelte Testing Library. See its [Bun setup](carbon/HARNESS.md).
 
 Both ctrl-dom modes are configured as packages/dom's README tells users. The suite's HARNESS.md
 lists every difference from what a user would write.

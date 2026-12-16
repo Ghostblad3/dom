@@ -18,10 +18,9 @@ import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import type { Attr } from "../nodes/Attr.ts";
 import { asciiLowercase, findAttributeByName, findAttributeNS, removeAttributeRecord } from "../nodes/attributes.ts";
 import { attrNode, setAttributeNode } from "../nodes/attr-nodes.ts";
-import { ensureIndexGetters, indexGetterTable, isArrayIndex, type IndexGetterTable } from "./indexed.ts";
+import { ensureIndexGetters, lazyIndexGetterTable, isArrayIndex } from "./indexed.ts";
 import { defineCollectionIterator } from "./iterator.ts";
 
-let table: IndexGetterTable | null = null;
 const $el = Symbol("NamedNodeMap.element");
 
 /**
@@ -88,8 +87,7 @@ export class NamedNodeMap {
   constructor(el: NodeImpl) {
     // Configurable (Proxy invariants let ownKeys hide it), non-enumerable.
     Object.defineProperty(this, $el, { value: el, configurable: true });
-    if (table === null)
-      table = indexGetterTable(NamedNodeMap.prototype, (self, i) => (self as NamedNodeMap).item(i) ?? undefined, 16);
+    ensureIndexGetters(table, 16);
     // A constructor may return an object: the Proxy is the instance (and what Element caches).
     return new Proxy(this, handler);
   }
@@ -97,7 +95,7 @@ export class NamedNodeMap {
   get length(): number {
     const attrs = this[$el].attrs;
     const n = attrs === null ? 0 : attrs.length;
-    if (n > table!.count) ensureIndexGetters(table!, n);
+    if (n > table.count) ensureIndexGetters(table, n);
     return n;
   }
 
@@ -198,5 +196,7 @@ const attributeValues = {
     return el === undefined ? arrayValues.call(this) : new AttributeIterator(el);
   },
 }.values;
+
+const table = lazyIndexGetterTable(NamedNodeMap.prototype, (self, i) => (self as NamedNodeMap).item(i) ?? undefined);
 
 defineCollectionIterator(NamedNodeMap, attributeValues, false);
