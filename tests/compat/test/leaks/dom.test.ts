@@ -684,7 +684,7 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
       const box = d.createElement("section");
       box.innerHTML =
         "<label>First <input class=f form=fid></label><label for=e>E</label><input id=e class=f form=fid><p class=f>p</p>" +
-        '<label data-testid="item">Item<input></label>'.repeat(40);
+        '<label data-testid="item">Item<input></label>';
       d.body!.append(box);
       tracker.track("subtree", box);
       tracker.track("input", box.querySelector("input")!);
@@ -692,8 +692,8 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
       d.querySelectorAll(".f");
       d.body!.querySelector("p.f");
       void (d.getElementById("e") as unknown as { labels: { length: number } }).labels.length;
-      // Populate all three string indexes on a root that survives cleanup.
-      for (let i = 0; i < 6; i++) {
+      // Read each query buffer on a root that survives cleanup.
+      for (let i = 0; i < 3; i++) {
         queryAllByLabelText(d.body as any, "First");
         queryAllByText(d.body as any, "Item");
         queryAllByTestId(d.body as any, "item");

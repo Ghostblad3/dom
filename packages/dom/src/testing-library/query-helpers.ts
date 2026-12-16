@@ -58,7 +58,7 @@ export function queryAllByAttribute(
   const out: any[] = [];
   const key = attributeKeys.get(attribute);
   const values = key && queryValues(root, key, text, normalizer);
-  if (values?.ready) return values.collect(text, exact, match, out);
+  if (values?.ready) return values.collect(match, out);
   const lower = asciiLowercase(attribute);
   // Ours: elements without any aria-* / data-* attribute are skipped without a scan.
   const lowerFlag = prefixFlag(lower);

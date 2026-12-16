@@ -1412,17 +1412,14 @@ custom properties, `getAllByRole` and `toBeVisible` under 1,000 rules, inline wr
 
 ### Parser and query buffers on Node.js (2026-12-16)
 
-The largest time savings came from checking siblings directly and reusing query results
-on unchanged trees. The edit workloads change one label before every batch. Typing into
-fields and rerendering a styled form include work outside the query engine.
+Node.js 26.15.0 on an Apple M4 Max. Main (`44f6695c`) and the PR ran identical workloads
+in fresh processes. Times are medians of process medians [min–max]. Memory columns show
+main → PR. Allocation estimates exclude typed array backing stores. Heap is measured
+after two forced collections with the fixture still live. RSS is the process peak.
 
-Node.js 26.15.0 on an Apple M4 Max. Both builds used the same workloads, with the
-library built from main (`44f6695c`) or this change. Each workload ran in ten pairs
-of fresh processes, alternating which build ran first. Times are the median of the
-process medians [min–max]. The percentage compares those medians. Memory columns show
-main → after. Allocated is estimated V8 heap allocation per timed run, excluding
-typed array backing stores. Heap is measured after two forced collections with the
-fixture still live. RSS is the process peak.
+The DOM rows use ten pairs with alternating build order. The DOM bundle was unchanged
+when the query index was removed. The React rows rotate build order over 12 rounds
+for the first five query workloads and nine rounds for the three form workloads.
 
 | Workload | Warmups / runs | Main (µs) | After (µs) | Time change | Allocated (KiB) | Heap (MiB) | Peak RSS (MiB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1435,27 +1432,78 @@ fixture still live. RSS is the process peak.
 | `dom/selector-warm` | 50 / 200 | 18.9 [16.5–21.1] | 18.7 [16.1–19.4] | -0.9% | 73.5 → 73.5 | 19.11 → 19.12 | 117.1 → 117.7 |
 | `dom/mutation-query` | 35 / 100 | 131.1 [123.0–140.1] | 128.5 [110.7–133.2] | -2.0% | 147.5 → 76.3 | 19.20 → 19.21 | 117.0 → 117.9 |
 | `dom/role-selector-query` | 35 / 95 | 231.2 [215.0–250.5] | 215.1 [210.3–221.1] | -7.0% | 261.8 → 131.4 | 19.78 → 19.80 | 130.3 → 121.4 |
-| `react/text-queries` | 40 / 120 | 180.2 [148.3–187.5] | 13.4 [9.81–13.6] | -92.6% | 24.8 → 20.9 | 18.48 → 18.50 | 114.6 → 113.8 |
-| `react/text-queries-after-edit-3` | 40 / 120 | 109.0 [106.2–112.9] | 76.1 [67.5–85.7] | -30.2% | 52.5 → 7.3 | 18.48 → 18.52 | 120.2 → 113.3 |
-| `react/text-queries-after-edit-10` | 40 / 120 | 225.7 [212.1–239.4] | 90.9 [71.6–93.4] | -59.7% | 68.9 → 20.5 | 18.51 → 18.55 | 120.6 → 114.2 |
-| `react/attribute-queries` | 35 / 100 | 252.5 [245.9–260.2] | 6.66 [5.81–7.19] | -97.4% | 17.4 → 14.5 | 18.19 → 18.23 | 113.9 → 113.6 |
-| `react/label-queries` | 35 / 100 | 394.2 [351.8–405.1] | 6.28 [5.79–7.25] | -98.4% | 95.7 → 12.6 | 18.24 → 18.27 | 120.0 → 113.6 |
-| `react/form-10-getByRole` | 35 / 95 | 257.7 [236.8–263.6] | 259.6 [251.8–266.9] | +0.7% | 264.7 → 262.8 | 20.37 → 20.37 | 125.1 → 125.4 |
-| `react/edit-labelled-fields` | 10 / 30 | 829.2 [797.6–942.8] | 821.8 [800.2–895.3] | -0.9% | 496.8 → 497.6 | 18.63 → 18.65 | 113.1 → 113.5 |
-| `react/styled-form-rerender` | 10 / 25 | 1450.4 [1433.7–1623.1] | 1465.4 [1431.5–1502.9] | +1.0% | 1188.4 → 1186.1 | 22.08 → 20.73 | 139.4 → 126.1 |
+| `react/text-queries` | 40 / 120 | 163.1 [157.9–184.0] | 55.2 [48.8–59.0] | -66.1% | 24.8 → 20.9 | 18.48 → 18.49 | 114.7 → 114.3 |
+| `react/text-queries-after-edit-3` | 40 / 120 | 109.8 [97.5–115.4] | 73.7 [68.7–80.7] | -32.9% | 52.5 → 7.3 | 18.48 → 18.52 | 120.9 → 113.7 |
+| `react/text-queries-after-edit-10` | 40 / 120 | 207.9 [198.4–228.0] | 100.3 [85.2–109.6] | -51.8% | 68.9 → 20.5 | 18.52 → 18.54 | 120.6 → 115.3 |
+| `react/attribute-queries` | 35 / 100 | 257.5 [230.1–275.9] | 28.0 [25.4–31.5] | -89.1% | 17.4 → 14.2 | 18.19 → 18.22 | 114.3 → 114.5 |
+| `react/label-queries` | 35 / 100 | 369.2 [349.9–411.6] | 42.6 [41.0–47.9] | -88.5% | 95.7 → 12.6 | 18.24 → 18.28 | 120.5 → 114.3 |
+| `react/form-10-getByRole` | 35 / 95 | 253.6 [242.6–262.3] | 257.9 [246.5–263.8] | +1.7% | 264.7 → 262.8 | 20.37 → 20.37 | 124.5 → 126.1 |
+| `react/edit-labelled-fields` | 10 / 30 | 832.3 [791.3–872.3] | 844.3 [800.8–892.2] | +1.4% | 496.9 → 496.7 | 18.63 → 18.65 | 113.5 → 113.3 |
+| `react/styled-form-rerender` | 10 / 25 | 1599.4 [1500.0–1892.2] | 1479.7 [1411.2–1704.3] | -7.5% | 1185.6 → 1189.3 | 22.08 → 20.73 | 140.6 → 126.3 |
 
-Sibling checks finish much sooner with either warmup length. Estimated allocation rises
+Sibling checks finish sooner with either warmup length. Estimated allocation rises
 from 1.4 to 103 KiB per batch with 35 warmups and is 1.1 KiB on both builds with 250.
-The repeated text queries use about 4 KiB more ArrayBuffer storage after GC. The ranges
-for plain rows, warm selectors and the three form workloads overlap.
+The ranges for plain rows and warm selectors overlap.
 
-To repeat a row, build both revisions and use this revision's `bench/workloads` in
-both checkouts. Run the worker in each checkout with the iteration count first and
-the warmup count second. Use `ctrl-dom` for DOM rows and `ctrl-dom-full` for React.
+#### Cost of the string index
+
+Each row uses a mounted 200-row tree. The edit cases change one label before each
+batch. The indexed build (`5fd610a7`) used a suffix hash and a `Uint16Array` to narrow
+exact matches. The plain scan removes just that index. The final scan also checks
+the last character before comparing equal-length strings and reuses a buffer after
+an edit if it answered a query. The last column shows the fraction of time saved
+by the indexed build that the final scan retains, (main − final) / (main − indexed).
+Values above 100% mean the scan finished sooner than the indexed build.
+
+| Workload | Main (µs) | Indexed (µs) | Plain scan (µs) | Final (µs) | Savings kept |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `react/text-queries` | 163.1 | 13.5 | 66.2 | 55.2 | 72% |
+| `react/text-queries-after-edit-3` | 109.8 | 78.8 | 77.4 | 73.7 | 116% |
+| `react/text-queries-after-edit-10` | 207.9 | 86.6 | 110.9 | 100.3 | 89% |
+| `react/attribute-queries` | 257.5 | 6.50 | 35.5 | 28.0 | 91% |
+| `react/label-queries` | 369.2 | 5.99 | 47.3 | 42.6 | 90% |
+
+In separate runs of the indexed build, the [Base UI](../downstream/base-ui/) React
+suite reused candidate buffers for 1,140 of 11,936 eligible string queries. The
+[Sentry](../downstream/sentry/) smoke suite reused them for 12 of 161. Neither
+run built a string index.
+
+#### CSS workloads
+
+The Sentry smoke preset ran 12 component files with four Jest workers and
+`--modes ctrl-dom-nohacks` to restore the CSS cascade. The diagnostic run counted
+169,388 calls to `getComputedStyle`. Each build had a warmup and three measured
+runs in rotating order. All builds passed 476 tests and failed the same nine
+tab-routing tests. Wall time ranges overlap.
+
+| Build | Wall time (s) | CPU (s) | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: |
+| Main | 18.92 [16.64–19.03] | 27.07 | 754 |
+| Indexed | 18.23 [16.53–19.53] | 26.46 | 739 |
+| Final | 17.73 [17.34–18.93] | 26.15 | 744 |
+
+The [Carbon](../downstream/carbon/) measurement isolates stylesheet installation and
+first style reads on Node. Each of 15 rounds rotated three builds in fresh processes.
+The fixture loads the compiled `carbon.scss` from the pinned checkout before timing.
+The timed operation sets a connected style element's `textContent` and reads display,
+position, visibility and left padding on a primary button, ghost button, text input,
+checkbox and tag. Each run verifies all 20 values and the 6,388-rule count.
+
+| Build | Wall time (ms) | Allocated (MiB) | Heap (MiB) | Peak RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Main | 60.9 [58.5–63.1] | 56.2 | 39.58 | 164.9 |
+| Indexed | 54.2 [52.1–57.5] | 28.3 | 29.67 | 139.7 |
+| Final | 54.6 [50.7–56.9] | 28.4 | 29.68 | 140.3 |
+
+To repeat a row from the first table, build both revisions and use this revision's
+`bench/workloads` in both checkouts. Run the worker in each checkout with the iteration
+count first and the warmup count second. Use `ctrl-dom` for DOM rows and `ctrl-dom-full`
+for React.
 
 ```sh
 node --expose-gc bench/worker.ts dom/innerhtml-article ctrl-dom 50 15
 node --expose-gc bench/worker.ts react/text-queries-after-edit-10 ctrl-dom-full 120 40
+node --run downstream:sentry -- --preset smoke --modes ctrl-dom-nohacks --workers 4
 ```
 
 ## Shared workers (`ctrlDom({ sharedWorkers: true })`)

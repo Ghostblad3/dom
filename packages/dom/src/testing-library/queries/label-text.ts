@@ -34,7 +34,7 @@ function queryAllByLabelText(
   const values = selector === "*" ? queryValues(root, queryAllByLabelText, text, normalizer) : null;
   const labelledElements: any[] = [];
   if (values?.ready) {
-    values.collect(text, exact, match, labelledElements);
+    values.collect(match, labelledElements);
   } else {
     const ctx = new LabelContext(root, true);
     const matchOnce = selector === "*" && !normalizer && (typeof text === "string" || typeof text === "number");

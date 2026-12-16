@@ -58,7 +58,7 @@ function queryAllByText(
     const out: any[] = [];
     if (includeRoot && !isScriptOrStyle(root) && match(getNodeTextImpl(root), root.node)) out.push(root.node);
     const values = queryValues(root, queryAllByText, text, normalizer);
-    if (values?.ready) return values.collect(text, exact, match, out);
+    if (values?.ready) return values.collect(match, out);
     for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
       if (!isScriptOrStyle(n) && match(getNodeTextImpl(n, values), n.node)) out.push(n.node);
     }

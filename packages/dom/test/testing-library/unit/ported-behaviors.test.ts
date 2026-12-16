@@ -105,16 +105,14 @@ test("repeated queries use current text, test IDs, tree order and normalization"
   expect(q.queryByTestId("B")).toBeNull();
 });
 
-test("indexed queries resolve suffix collisions, normalize whitespace and keep duplicate matches in tree order", () => {
+test("query buffers keep duplicate matches in order and drop stale values when refilled", () => {
   const root = document.createElement("section");
-  root.innerHTML = Array.from({ length: 48 }, (_, i) => {
-    const text = i === 2 ? "\uFEFFRed\t  apple\u00a0" : i === 35 ? "Red apple" : `${i} apple`;
-    return `<label data-testid="${text}">${text}<input></label>`;
-  }).join("");
+  const padded = "\uFEFFRed\t  apple\u00a0";
+  root.innerHTML = `<label data-testid="${padded}">${padded}<input></label>
+    <label data-testid="Red apple">Red apple<input></label>`;
   const q = within(root);
-  const first = root.children[2];
-  const last = root.children[35];
-  for (let i = 0; i < 6; i++) {
+  const [first, last] = root.children;
+  for (let i = 0; i < 3; i++) {
     expect(q.queryAllByText("Red apple")).toEqual([first, last]);
     expect(q.queryAllByTestId("Red apple")).toEqual([first, last]);
     expect(q.queryAllByLabelText("Red apple")).toEqual([first.firstElementChild, last.firstElementChild]);
@@ -125,24 +123,22 @@ test("indexed queries resolve suffix collisions, normalize whitespace and keep d
   expect(q.getByLabelText("Red apple", { normalizer: (s: string) => s })).toBe(last.firstElementChild);
   expect(q.queryByText("Missing apple")).toBeNull();
 
-  // The buffers still have the same size, but different bucket heads and links.
   first.firstChild!.nodeValue = "Pear";
   first.setAttribute("data-testid", "Pear");
-  for (let i = 0; i < 5; i++) {
-    expect(q.getByText("Pear")).toBe(first);
-    expect(q.getByTestId("Pear")).toBe(first);
-    expect(q.getByLabelText("Pear")).toBe(first.firstElementChild);
-  }
+  expect(q.getByText("Pear")).toBe(first);
+  expect(q.getByTestId("Pear")).toBe(first);
+  expect(q.getByLabelText("Pear")).toBe(first.firstElementChild);
   expect(q.getByText("Red apple")).toBe(last);
   expect(q.getByTestId("Red apple")).toBe(last);
   expect(q.getByLabelText("Red apple")).toBe(last.firstElementChild);
   first.firstChild!.nodeValue = "";
   first.removeAttribute("data-testid");
-  for (let i = 0; i < 5; i++) {
-    expect(q.queryByText("Pear")).toBeNull();
-    expect(q.queryByTestId("Pear")).toBeNull();
-    expect(q.queryByLabelText("Pear")).toBeNull();
-  }
+  expect(q.getByText("Red apple")).toBe(last);
+  expect(q.getByTestId("Red apple")).toBe(last);
+  expect(q.getByLabelText("Red apple")).toBe(last.firstElementChild);
+  expect(q.queryByText("Pear")).toBeNull();
+  expect(q.queryByTestId("Pear")).toBeNull();
+  expect(q.queryByLabelText("Pear")).toBeNull();
 });
 
 test("repeated label queries follow external labels and fall back for compound associations and live values", () => {

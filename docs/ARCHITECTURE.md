@@ -259,14 +259,13 @@ the document's derived caches, including these buffers.
 Testing Library records raw strings and nodes during the normal walk for repeated
 text, label, `data-testid`, placeholder and alt queries. Each query and root has one
 entry in the document's derived cache. Its first lookup stores just the version.
-The next walk fills the buffer, which can be refilled after an edit. Only a completed
-walk can publish its values. Combined labels, `aria-labelledby` and button-like
-input values stay live because they can combine strings or read user getters.
+The next walk fills the buffer and publishes its values only after it finishes.
+Combined labels, `aria-labelledby` and button-like input values stay live because
+they can combine strings or read user getters.
 
-On the fourth exact lookup of a completed buffer, lists of 32–65,535 values get a
-`Uint16Array` with one bucket head and one link per value. The matcher checks the
-original strings in query order, including native labels before `aria-label`. Fuzzy
-lookups scan the raw values. Custom matchers and normalizers walk the live tree.
+Exact and fuzzy queries scan the same raw strings in query order, including native
+labels before `aria-label`. A buffer is refilled after an edit only if it answered
+a query before the edit. Custom matchers and normalizers walk the live tree.
 
 ## Spec deviations
 
