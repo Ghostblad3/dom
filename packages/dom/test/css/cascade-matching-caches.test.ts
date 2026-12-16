@@ -75,6 +75,29 @@ describe("ancestor filter (WebKit SelectorFilter) — https://drafts.csswg.org/s
     expect(color("s")).not.toBe("rgb(9, 0, 0)");
   });
 
+  test("repeated classes keep their spelling and independent sibling positions across groups", () => {
+    const rules = Array.from(
+      { length: 40 },
+      (_, i) => `.Panel > .item:nth-child(${i + 1}) { color: rgb(${i + 1}, 0, 0) }`,
+    );
+    setup(
+      rules.join("\n") +
+        `
+        @media all { .Panel > .item:last-child { color: rgb(50, 0, 0) } }
+        .panel > .item { color: rgb(60, 0, 0) }
+      `,
+      '<div class="Panel"><span class="item" id="a"></span><span class="item" id="b"></span></div>',
+    );
+    expect(color("a")).toBe("rgb(1, 0, 0)");
+    expect(color("b")).toBe("rgb(50, 0, 0)");
+    const panel = document.body!.firstElementChild!;
+    panel.append(document.getElementById("a")!);
+    expect(color("a")).toBe("rgb(50, 0, 0)");
+    expect(color("b")).toBe("rgb(1, 0, 0)");
+    panel.className = "panel";
+    expect(color("a")).toBe("rgb(60, 0, 0)");
+  });
+
   test("cached candidates still test each subject and volatile state after unrelated mutations", () => {
     setup(
       `${filler}\n.on span { color: rgb(1, 0, 0) } .on span[data-active] { color: rgb(2, 0, 0) } .on span:hover { color: rgb(3, 0, 0) }`,
@@ -165,6 +188,23 @@ describe("ancestor filter (WebKit SelectorFilter) — https://drafts.csswg.org/s
 });
 
 describe("matched rules reused while volatile state holds — https://drafts.csswg.org/selectors-4/#useraction-pseudos", () => {
+  test("class and sibling rules sharing :hover track the element that each one tested", () => {
+    const rules = Array.from({ length: 32 }, (_, i) => `.tag-${i}:hover { color: rgb(${i}, 0, 0) }`);
+    rules.push(".tag-1:hover + .tag-2 { color: rgb(3, 0, 0) }");
+    setup(rules.join("\n"), '<span class="tag-1" id="a"></span><span class="tag-2" id="b"></span>');
+    const colors = () => [color("a"), color("b")];
+    const initial = colors();
+    try {
+      setHoverTarget(document.getElementById("a")![$impl]);
+      expect(colors()).toEqual(["rgb(1, 0, 0)", "rgb(3, 0, 0)"]);
+      setHoverTarget(document.getElementById("b")![$impl]);
+      expect(colors()).toEqual([initial[0], "rgb(2, 0, 0)"]);
+    } finally {
+      setHoverTarget(null);
+    }
+    expect(colors()).toEqual(initial);
+  });
+
   test(":hover rules follow the hover target without a DOM mutation", () => {
     setup(
       `.btn:hover { color: rgb(0, 0, 9) } .btn { color: rgb(0, 0, 1) }`,

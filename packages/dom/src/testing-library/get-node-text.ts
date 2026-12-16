@@ -4,10 +4,11 @@
 // Walks NodeImpl children directly instead of `Array.from(node.childNodes).filter().map()`.
 
 import { asciiLowercase, attr, ELEMENT_NODE, HTML_NS, TEXT_NODE, T, type NodeImpl } from "@ctrl/dom/internal";
+import type { QueryValues } from "./query-values.ts";
 import { implOf } from "./helpers.ts";
 
 /** `el.matches('input[type=submit], input[type=button], input[type=reset]')` without the selector engine. */
-export function isButtonLikeInput(impl: NodeImpl): boolean {
+function isButtonLikeInput(impl: NodeImpl): boolean {
   if (impl.tag !== T.input || impl.ns !== HTML_NS) return false;
   const type = attr(impl, "type");
   // "submit" and "button" have 6 characters, "reset" 5: other types skip lowercasing.
@@ -19,8 +20,17 @@ export function isButtonLikeInput(impl: NodeImpl): boolean {
 }
 
 /** Concatenated data of the direct Text children (or a button-like input's value). */
-export function getNodeTextImpl(impl: NodeImpl): string {
-  if (impl.tag === T.input && isButtonLikeInput(impl)) return (impl.node as any).value;
+export function getNodeTextImpl(impl: NodeImpl, values?: QueryValues | null): string {
+  if (isButtonLikeInput(impl)) {
+    values?.disable();
+    return (impl.node as any).value;
+  }
+  const text = childText(impl);
+  if (text) values?.add(text, impl);
+  return text;
+}
+
+function childText(impl: NodeImpl): string {
   const first = impl.first;
   if (first === null) return "";
   if (first === impl.last) return first.type === TEXT_NODE ? first.data : "";

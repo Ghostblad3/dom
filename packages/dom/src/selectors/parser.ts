@@ -47,43 +47,42 @@ import { asciiLowercase } from "../nodes/attributes.ts";
 // so it can look ahead and back.
 
 export class Token {
-  declare type: number;
+  type = TK_EOF;
   /** Ident/function/at/hash name, string value, delim char, dimension unit. */
-  declare value: string;
+  value = "";
   /** Numeric value for number/percentage/dimension. */
-  declare num: number;
+  num = 0;
   /** Number is an integer (type flag "integer"). */
-  declare isInt: boolean;
+  isInt = false;
   /** Number representation started with "+" or "-". Hash: type flag "id". */
-  declare flag: boolean;
+  flag = false;
   /** Start offset in the source. */
-  declare start: number;
-
-  constructor(type: number, value: string, start: number) {
-    this.type = type;
-    this.value = value;
-    this.num = 0;
-    this.isInt = false;
-    this.flag = false;
-    this.start = start;
-  }
+  start = 0;
 }
 
 /** Tokenize a whole string (comments dropped). The last token is always TK_EOF. */
 export function tokenize(src: string): Token[] {
+  return fillTokens(src, []);
+}
+
+// An existing buffer can have unused slots past TK_EOF.
+function fillTokens(src: string, out: Token[]): Token[] {
   const t = new CSSTokenizer(src);
-  const out: Token[] = [];
-  while (true) {
+  for (let i = 0; ; i++) {
     const type = t.next();
-    const tok = new Token(type, t.value, t.start);
+    const tok = (out[i] ??= new Token());
+    tok.type = type;
+    tok.value = t.value;
+    tok.start = t.start;
     if (type === TK_NUMBER || type === TK_PERCENTAGE || type === TK_DIMENSION) {
       tok.num = t.num;
       tok.isInt = t.isInteger;
       tok.flag = t.sign !== "";
-    } else if (type === TK_HASH) {
-      tok.flag = t.hashId;
+    } else {
+      tok.num = 0;
+      tok.isInt = false;
+      tok.flag = type === TK_HASH && t.hashId;
     }
-    out.push(tok);
     if (type === TK_EOF) return out;
   }
 }
@@ -235,9 +234,14 @@ export class Simple {
   /** Identifier/string arguments (:lang, :dir, :state, ::part, ::highlight). */
   declare args: string[];
 
-  constructor(kind: number, name: string) {
-    this.kind = kind;
-    this.name = name;
+  constructor() {
+    this.kind = 0;
+    this.args = [];
+    this.reset();
+  }
+
+  reset(): void {
+    this.name = "";
     this.nsKind = NS_UNSPECIFIED;
     this.nsPrefix = "";
     this.op = OP_EXISTS;
@@ -247,7 +251,7 @@ export class Simple {
     this.a = 0;
     this.b = 0;
     this.list = null;
-    this.args = [];
+    while (this.args.length) this.args.pop();
   }
 }
 
@@ -456,6 +460,12 @@ function isLegacyPseudoElement(name: string): boolean {
   return name === "before" || name === "after" || name === "first-line" || name === "first-letter";
 }
 
+// Keep at most one parser between calls. A large selector should not permanently
+// size the buffers for every later query (including across documents).
+const MAX_RETAINED_TOKENS = 4096;
+const MAX_RETAINED_NODES = 512;
+let spareParser: SelectorParser | undefined;
+
 /**
  * Recursive-descent parser over the token array.
  * https://drafts.csswg.org/selectors-4/#parse-selector
@@ -463,15 +473,104 @@ function isLegacyPseudoElement(name: string): boolean {
 export class SelectorParser {
   declare src: string;
   declare toks: Token[];
-  declare i: number;
+  i = 0;
   /** Set when parsing failed; a human-readable reason (for debugging; DOM messages use the selector text). */
-  declare error: string;
+  error = "";
+
+  private simples: Simple[] = [];
+  private compounds: Compound[] = [];
+  private complexes: Complex[] = [];
+  private lists: SelectorList[] = [];
+  private simpleCount = 0;
+  private compoundCount = 0;
+  private complexCount = 0;
+  private listCount = 0;
 
   constructor(src: string) {
     this.src = src;
     this.toks = tokenize(src);
-    this.i = 0;
+  }
+
+  /**
+   * Consume the tree synchronously. Nothing mutable from the parser may escape
+   * the callback. Callers that keep the tree use parseSelectorList instead.
+   */
+  static withList<T, Options = undefined>(
+    src: string,
+    consume: (list: SelectorList | null, text: string, options?: Options) => T,
+    options?: Options,
+  ): T {
+    let parser = spareParser;
+    spareParser = undefined; // A nested compilation needs its own storage.
+    if (parser === undefined) {
+      parser = new SelectorParser(src);
+    } else {
+      parser.src = src;
+      fillTokens(src, parser.toks);
+    }
+    try {
+      return consume(parser.parseSelectorList(), src, options);
+    } finally {
+      parser.release();
+    }
+  }
+
+  private simple(kind: number, name: string): Simple {
+    const s = (this.simples[this.simpleCount++] ??= new Simple());
+    s.kind = kind;
+    s.name = name;
+    return s;
+  }
+
+  private compound(): Compound {
+    return (this.compounds[this.compoundCount++] ??= new Compound());
+  }
+
+  private complex(): Complex {
+    return (this.complexes[this.complexCount++] ??= new Complex());
+  }
+
+  private list(): SelectorList {
+    return (this.lists[this.listCount++] ??= new SelectorList());
+  }
+
+  private release(): void {
+    if (
+      this.toks.length > MAX_RETAINED_TOKENS ||
+      this.simples.length + this.compounds.length + this.complexes.length + this.lists.length > MAX_RETAINED_NODES
+    ) {
+      return;
+    }
+    // Token values and AST strings can be slices of an entire stylesheet.
+    this.src = "";
     this.error = "";
+    this.i = 0;
+    for (let i = 0; i < this.toks.length; i++) {
+      this.toks[i].value = "";
+      if (this.toks[i].type === TK_EOF) break;
+    }
+    // Walk the allocation cursors, not just the finished tree: failed and
+    // forgiving parses can leave partially built, unreachable nodes.
+    // Pop the small arrays to reuse their backing stores on the next parse.
+    while (this.simpleCount) this.simples[--this.simpleCount].reset();
+    while (this.compoundCount) {
+      const c = this.compounds[--this.compoundCount];
+      while (c.simples.length) c.simples.pop();
+      c.pseudoElementIndex = -1;
+    }
+    while (this.complexCount) {
+      const c = this.complexes[--this.complexCount];
+      while (c.compounds.length) c.compounds.pop();
+      while (c.combinators.length) c.combinators.pop();
+      c.leading = C_NONE;
+      c.text = "";
+      c.invalid = false;
+    }
+    while (this.listCount) {
+      const list = this.lists[--this.listCount];
+      while (list.items.length) list.items.pop();
+    }
+    spareParser = this;
   }
 
   fail(reason: string): void {
@@ -525,7 +624,7 @@ export class SelectorParser {
 
   /** Comma-separated complex (or relative) selectors; stops before `)` or EOF. Unforgiving. */
   parseComplexList(ctx: number, relative: boolean): SelectorList | null {
-    const list = new SelectorList();
+    const list = this.list();
     while (true) {
       this.skipWs();
       const c = this.parseComplex(ctx, relative);
@@ -546,14 +645,14 @@ export class SelectorParser {
    * https://drafts.csswg.org/selectors-4/#forgiving-selector
    */
   parseForgivingList(ctx: number): SelectorList {
-    const list = new SelectorList();
+    const list = this.list();
     while (true) {
       this.skipWs();
       const t = this.peekType();
       if (t === TK_RPAREN || t === TK_EOF) {
         if (list.items.length !== 0) {
           // trailing empty item after a comma: `:is(a,)`
-          const bad = new Complex();
+          const bad = this.complex();
           bad.invalid = true;
           list.items.push(bad);
         }
@@ -574,7 +673,7 @@ export class SelectorParser {
           this.fail("unterminated block in forgiving selector list");
           return list;
         }
-        const bad = new Complex();
+        const bad = this.complex();
         bad.invalid = true;
         bad.text = trimAscii(this.src.slice(this.toks[start].start, this.peek().start));
         list.items.push(bad);
@@ -634,7 +733,7 @@ export class SelectorParser {
 
   /** https://drafts.csswg.org/selectors-4/#typedef-complex-selector (and relative-selector). */
   parseComplex(ctx: number, relative: boolean): Complex | null {
-    const cx = new Complex();
+    const cx = this.complex();
     const startTok = this.peek().start;
     if (relative) {
       const lead = this.parseCombinator();
@@ -699,7 +798,7 @@ export class SelectorParser {
     }
     const nt = this.peek();
     if (nt.type === TK_IDENT) {
-      const s = new Simple(S_TYPE, nt.value);
+      const s = this.simple(S_TYPE, nt.value);
       s.nsKind = nsKind;
       s.nsPrefix = prefix;
       compound.simples.push(s);
@@ -707,7 +806,7 @@ export class SelectorParser {
       return true;
     }
     if (nt.type === TK_DELIM && nt.value === "*") {
-      const s = new Simple(S_UNIVERSAL, "*");
+      const s = this.simple(S_UNIVERSAL, "*");
       s.nsKind = nsKind;
       s.nsPrefix = prefix;
       compound.simples.push(s);
@@ -720,7 +819,7 @@ export class SelectorParser {
 
   /** https://drafts.csswg.org/selectors-4/#typedef-compound-selector */
   parseCompound(ctx: number): Compound | null {
-    const compound = new Compound();
+    const compound = this.compound();
     const onlyPseudo = (ctx & AFTER_PSEUDO_ELEMENT) !== 0;
     if (!onlyPseudo) this.parseTypeSelector(compound);
     if (this.error !== "") return null;
@@ -734,7 +833,7 @@ export class SelectorParser {
           this.fail("invalid id selector");
           return null;
         }
-        compound.simples.push(new Simple(S_ID, t.value));
+        compound.simples.push(this.simple(S_ID, t.value));
         this.i++;
       } else if (t.type === TK_DELIM && t.value === ".") {
         if (afterPe) break;
@@ -743,7 +842,7 @@ export class SelectorParser {
           this.fail("invalid class selector");
           return null;
         }
-        compound.simples.push(new Simple(S_CLASS, n.value));
+        compound.simples.push(this.simple(S_CLASS, n.value));
         this.i += 2;
       } else if (t.type === TK_LBRACKET) {
         if (afterPe) break;
@@ -822,7 +921,7 @@ export class SelectorParser {
   /** https://drafts.csswg.org/selectors-4/#attribute-selectors (after `[`). */
   parseAttribute(): Simple | null {
     this.skipWs();
-    const s = new Simple(S_ATTR, "");
+    const s = this.simple(S_ATTR, "");
     const t = this.peek();
     // [ns|attr], [*|attr], [|attr], [attr]
     if (t.type === TK_DELIM && t.value === "|" && this.toks[this.i + 1].type === TK_IDENT) {
@@ -920,12 +1019,12 @@ export class SelectorParser {
       this.i++;
       const id = pseudoClassId(name);
       if (id !== P_UNKNOWN) {
-        const s = new Simple(S_PSEUDO_CLASS, name);
+        const s = this.simple(S_PSEUDO_CLASS, name);
         s.pseudo = id;
         return s;
       }
       if (isLegacyPseudoElement(name)) {
-        const s = new Simple(S_PSEUDO_ELEMENT, name);
+        const s = this.simple(S_PSEUDO_ELEMENT, name);
         s.pseudo = PE_OTHER;
         return s;
       }
@@ -940,7 +1039,7 @@ export class SelectorParser {
         this.fail("unknown pseudo-class :" + name + "()");
         return null;
       }
-      const s = new Simple(S_PSEUDO_CLASS, name);
+      const s = this.simple(S_PSEUDO_CLASS, name);
       s.pseudo = id;
       if (!this.parsePseudoClassArgs(s, ctx)) return null;
       return s;
@@ -1088,7 +1187,7 @@ export class SelectorParser {
         this.fail("unknown pseudo-element ::" + name);
         return null;
       }
-      const s = new Simple(S_PSEUDO_ELEMENT, name);
+      const s = this.simple(S_PSEUDO_ELEMENT, name);
       s.pseudo = PE_OTHER;
       return s;
     }
@@ -1100,7 +1199,7 @@ export class SelectorParser {
         this.fail("unknown pseudo-element ::" + name + "()");
         return null;
       }
-      const s = new Simple(S_PSEUDO_ELEMENT, name);
+      const s = this.simple(S_PSEUDO_ELEMENT, name);
       s.pseudo = kind;
       this.skipWs();
       if (kind === PE_SLOTTED) {

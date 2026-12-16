@@ -41,7 +41,7 @@ import {
   type Window,
 } from "@ctrl/dom";
 import { $css, listenerCount } from "@ctrl/dom/internal";
-import { queryAllByLabelText } from "@ctrl/dom/testing-library";
+import { queryAllByLabelText, queryAllByTestId, queryAllByText } from "@ctrl/dom/testing-library";
 import { getActiveObservers, getSubtreeObservers } from "@ctrl/dom/internal";
 import { Tracker, collectGarbage, heapSlope } from "./gc.ts";
 
@@ -252,6 +252,33 @@ describe("window.close() — https://html.spec.whatwg.org/#dom-window-close", ()
 });
 
 describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
+  test("the shared HTML parser releases its handles even if a children-changed hook throws", async () => {
+    const w = createWindow();
+    const tracker = new Tracker();
+    const root = w.document.createElement("section");
+    const proto = Object.getPrototypeOf(w.document.createElement("textarea"));
+    const original = proto._childrenChangedSteps;
+    try {
+      proto._childrenChangedSteps = function () {
+        tracker.track("parsed textarea", this);
+        throw new Error("failed children hook");
+      };
+      expect(() => {
+        root.innerHTML = "<b>label</b><textarea>text</textarea>";
+      }).toThrow("failed children hook");
+    } finally {
+      proto._childrenChangedSteps = original;
+    }
+    try {
+      expect(tracker.size).toBe(1);
+      expect(await tracker.alive()).toEqual({});
+      root.innerHTML = "<textarea>next</textarea>";
+      expect(root.textContent).toBe("next");
+    } finally {
+      w.close();
+    }
+  });
+
   test.each([
     { kind: "dialog", panelHtml: "<dialog id=panel></dialog>", show: "show-modal", hide: "close" },
     { kind: "popover", panelHtml: "<div id=panel popover=manual></div>", show: "show-popover", hide: "hide-popover" },
@@ -656,7 +683,8 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
     (() => {
       const box = d.createElement("section");
       box.innerHTML =
-        "<label>First <input class=f form=fid></label><label for=e>E</label><input id=e class=f form=fid><p class=f>p</p>";
+        "<label>First <input class=f form=fid></label><label for=e>E</label><input id=e class=f form=fid><p class=f>p</p>" +
+        '<label data-testid="item">Item<input></label>';
       d.body!.append(box);
       tracker.track("subtree", box);
       tracker.track("input", box.querySelector("input")!);
@@ -664,8 +692,12 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
       d.querySelectorAll(".f");
       d.body!.querySelector("p.f");
       void (d.getElementById("e") as unknown as { labels: { length: number } }).labels.length;
-      queryAllByLabelText(d.body as any, "First");
-      queryAllByLabelText(d.body as any, "E");
+      // Read each query buffer on a root that survives cleanup.
+      for (let i = 0; i < 3; i++) {
+        queryAllByLabelText(d.body as any, "First");
+        queryAllByText(d.body as any, "Item");
+        queryAllByTestId(d.body as any, "item");
+      }
       w.getComputedStyle(box.querySelector("p")!).color;
       // Live collections and form caches snapshot their members.
       void d.body!.children.length;
@@ -679,6 +711,28 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
     })();
     expect(await tracker.alive()).toEqual({});
     w.close();
+  });
+
+  test("cached queries and live style rules release sibling position memos", async () => {
+    const w = createWindow();
+    const doc = w.document;
+    const tracker = new Tracker();
+    const style = doc.head!.appendChild(doc.createElement("style"));
+    style.textContent = ".item:nth-last-child(odd) { display: none }";
+    (() => {
+      const parent = tracker.track("parent", doc.createElement("section"));
+      parent.innerHTML = '<span></span><span class="item"></span>';
+      doc.body!.append(parent);
+      const item = tracker.track("item", parent.lastElementChild!);
+      expect(item.matches(".item:nth-child(2):last-child")).toBe(true);
+      expect(w.getComputedStyle(item).display).toBe("none");
+      parent.remove();
+    })();
+    try {
+      expect(await tracker.alive()).toEqual({});
+    } finally {
+      w.close();
+    }
   });
 
   test("row and option positions release removed members while their collections are held", async () => {

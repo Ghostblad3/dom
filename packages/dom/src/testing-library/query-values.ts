@@ -1,52 +1,79 @@
-import { $version, derivedCache, firstElementChild, nextElementInTree, type NodeImpl } from "@ctrl/dom/internal";
-import type { textMatcher } from "./matches.ts";
+import { $version, derivedCache, type NodeImpl } from "@ctrl/dom/internal";
+import type { Matcher, NormalizerFn, textMatcher } from "./matches.ts";
 
-interface Values {
+// Each query records candidates during its normal walk. Only publish a
+// complete buffer. Switching to a live getter or throwing leaves it unready
+// so a nested lookup cannot read a partial result.
+export class QueryValues {
   version: number;
-  nodes: NodeImpl["node"][];
-  strings: string[] | null;
-}
-const newCache = () => new WeakMap<NodeImpl, Values>();
+  private state: "recording" | "ready" | "used" | "disabled" = "recording";
+  private count = 0;
+  private nodes: NodeImpl["node"][] = [];
+  private strings: string[] = [];
 
-// For repeated nonempty string queries with built-in normalizers, remember
-// raw values in tree order. A mutation changes the version. Removal also drops
-// the document's derived caches so cleanup releases the previous render.
-export function repeatedValues(read: (el: NodeImpl) => string | null) {
-  const seen = new WeakMap<NodeImpl, number>();
-  return (root: NodeImpl, match: ReturnType<typeof textMatcher>, out: any[]): boolean => {
-    const doc = root.doc;
-    const version = doc[$version];
-    // A single query after a render should not allocate arrays of candidates.
-    if (seen.get(root) !== version) {
-      seen.set(root, version);
-      return false;
-    }
-    const cache = derivedCache(doc, seen, newCache);
-    let hit = cache.get(root);
-    if (hit?.version !== version) {
-      const strings: string[] = [];
-      const nodes: NodeImpl["node"][] = [];
-      for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
-        const value = read(n);
-        // A button-like input can have a user-defined value getter. Remember
-        // to keep using the live walk until the next mutation.
-        if (value === null) {
-          cache.set(root, { version, nodes: [], strings: null });
-          return false;
-        }
-        if (value !== "") {
-          strings.push(value);
-          nodes.push(n.node);
-        }
-      }
-      hit = { version, strings, nodes };
-      cache.set(root, hit);
-    }
-    const { strings, nodes } = hit;
-    if (strings === null) return false;
-    for (let i = 0; i < strings.length; i++) {
+  constructor(version: number) {
+    this.version = version;
+  }
+
+  get ready(): boolean {
+    return this.state === "ready" || this.state === "used";
+  }
+
+  reuse(version: number): boolean {
+    if (this.state !== "used") return false;
+    this.version = version;
+    this.state = "recording";
+    this.count = 0;
+    return true;
+  }
+
+  add(value: string, node: NodeImpl): void {
+    if (!value || this.state === "disabled") return;
+    const i = this.count++;
+    this.strings[i] = value;
+    this.nodes[i] = node.node;
+  }
+
+  disable(): void {
+    if (this.state === "disabled") return;
+    this.state = "disabled";
+    this.nodes.length = this.strings.length = 0;
+  }
+
+  finish(): void {
+    if (this.state === "disabled") return;
+    this.nodes.length = this.strings.length = this.count;
+    this.state = "ready";
+  }
+
+  collect(match: ReturnType<typeof textMatcher>, out: any[]): any[] {
+    const { strings, nodes, count } = this;
+    this.state = "used";
+    for (let i = 0; i < count; i++) {
       if (match(strings[i], nodes[i])) out.push(nodes[i]);
     }
-    return true;
-  };
+    return out;
+  }
+}
+
+// A first lookup stores just the version. After an edit, reuse buffers
+// that actually answered a query. Removal drops the per-document map.
+const newCache = () => new WeakMap<NodeImpl, number | QueryValues>();
+
+export function queryValues(root: NodeImpl, key: object, text: Matcher, normalizer?: NormalizerFn): QueryValues | null {
+  if (typeof text !== "string" || !text || normalizer) return null;
+  const version = root.doc[$version];
+  const cache = derivedCache(root.doc, key, newCache);
+  const prior = cache.get(root);
+  if (prior instanceof QueryValues) {
+    if (prior.version === version) return prior.ready ? prior : null;
+    if (prior.reuse(version)) return prior;
+  }
+  if (prior !== version) {
+    cache.set(root, version);
+    return null;
+  }
+  const values = new QueryValues(version);
+  cache.set(root, values);
+  return values;
 }

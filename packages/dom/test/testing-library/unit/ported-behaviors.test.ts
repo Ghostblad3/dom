@@ -10,6 +10,7 @@
 import { describe, expect, test } from "vitest";
 import { isInaccessible } from "@ctrl/dom/testing-library";
 import {
+  buildQueries,
   configure,
   createEvent,
   getConfig,
@@ -102,6 +103,124 @@ test("repeated queries use current text, test IDs, tree order and normalization"
   first.remove();
   expect(q.queryByText("B")).toBeNull();
   expect(q.queryByTestId("B")).toBeNull();
+});
+
+test("query buffers keep duplicate matches in order and drop stale values when refilled", () => {
+  const root = document.createElement("section");
+  const padded = "\uFEFFRed\t  apple\u00a0";
+  root.innerHTML = `<label data-testid="${padded}">${padded}<input></label>
+    <label data-testid="Red apple">Red apple<input></label>`;
+  const q = within(root);
+  const [first, last] = root.children;
+  for (let i = 0; i < 3; i++) {
+    expect(q.queryAllByText("Red apple")).toEqual([first, last]);
+    expect(q.queryAllByTestId("Red apple")).toEqual([first, last]);
+    expect(q.queryAllByLabelText("Red apple")).toEqual([first.firstElementChild, last.firstElementChild]);
+  }
+  expect(q.getByText(" Red apple ", { trim: false })).toBe(first);
+  expect(q.getByTestId("Red\t  apple", { collapseWhitespace: false })).toBe(first);
+  expect(q.queryAllByLabelText("RED", { exact: false })).toHaveLength(2);
+  expect(q.getByLabelText("Red apple", { normalizer: (s: string) => s })).toBe(last.firstElementChild);
+  expect(q.queryByText("Missing apple")).toBeNull();
+
+  first.firstChild!.nodeValue = "Pear";
+  first.setAttribute("data-testid", "Pear");
+  expect(q.getByText("Pear")).toBe(first);
+  expect(q.getByTestId("Pear")).toBe(first);
+  expect(q.getByLabelText("Pear")).toBe(first.firstElementChild);
+  expect(q.getByText("Red apple")).toBe(last);
+  expect(q.getByTestId("Red apple")).toBe(last);
+  expect(q.getByLabelText("Red apple")).toBe(last.firstElementChild);
+  first.firstChild!.nodeValue = "";
+  first.removeAttribute("data-testid");
+  expect(q.getByText("Red apple")).toBe(last);
+  expect(q.getByTestId("Red apple")).toBe(last);
+  expect(q.getByLabelText("Red apple")).toBe(last.firstElementChild);
+  expect(q.queryByText("Pear")).toBeNull();
+  expect(q.queryByTestId("Pear")).toBeNull();
+  expect(q.queryByLabelText("Pear")).toBeNull();
+});
+
+test("repeated label queries follow external labels and fall back for compound associations and live values", () => {
+  const root = document.createElement("section");
+  root.innerHTML = '<label for="a">City</label><div><input id="a"><input id="b"></div>';
+  const label = root.firstElementChild!;
+  const fields = root.lastElementChild!;
+  const [a, b] = fields.children;
+  const q = within(fields);
+  for (let i = 0; i < 4; i++) expect(q.getByLabelText("City")).toBe(a);
+  label.setAttribute("for", "b");
+  for (let i = 0; i < 4; i++) expect(q.getByLabelText("City")).toBe(b);
+  fields.insertAdjacentHTML("beforeend", '<label for="b">Name</label>');
+  for (let i = 0; i < 4; i++) expect(q.getByLabelText("City Name")).toBe(b);
+  fields.innerHTML = '<label for="b">Name<input></label><input id="b"><button aria-label="Name"></button>';
+  const [wrapped, target, button] = fields.querySelectorAll("input,button");
+  for (let i = 0; i < 4; i++) expect(q.queryAllByLabelText("Name")).toEqual([wrapped, target, button]);
+  fields.innerHTML = '<span id="title"></span><input aria-labelledby="title">';
+  let count = 0;
+  Object.defineProperty(fields.firstElementChild!, "value", { get: () => String(++count) });
+  for (let i = 1; i <= 5; i++) expect(q.getByLabelText(String(i))).toBe(fields.lastElementChild);
+  expect(count).toBe(5);
+});
+
+test("label, placeholder, alt and test ID buffers remain independent and keep native labels before aria-label", () => {
+  const root = document.createElement("div");
+  root.innerHTML = `<button aria-label="Name"></button><label>Name<input placeholder="Name" aria-label="Name"></label>
+    <img alt="Name"><div data-testid="Name"></div><div alt="Name"></div>`;
+  const [button, input, image, div] = root.querySelectorAll("button,input,img,[data-testid]");
+  const q = within(root);
+  function checkQueries(text: string) {
+    for (let i = 0; i < 4; i++) {
+      expect(q.queryAllByLabelText("Name")).toEqual([input, button]);
+      expect(q.getByPlaceholderText(text)).toBe(input);
+      expect(q.getByAltText(text)).toBe(image);
+      expect(q.getByTestId(text)).toBe(div);
+    }
+  }
+  checkQueries("Name");
+  input.setAttribute("placeholder", "City");
+  image.setAttribute("alt", "City");
+  div.setAttribute("data-testid", "City");
+  checkQueries("City");
+});
+
+test("a reentrant button getter never reads a partially collected text buffer", () => {
+  const root = document.createElement("section");
+  root.innerHTML = "<b>Before</b><input type=submit><i>After</i>";
+  const q = within(root);
+  const input = root.querySelector("input")!;
+  let nested = false;
+  Object.defineProperty(input, "value", {
+    get() {
+      if (!nested) {
+        nested = true;
+        expect(q.getByText("After")).toBe(root.lastChild);
+        nested = false;
+      }
+      return "Submit";
+    },
+  });
+  for (let i = 0; i < 4; i++) expect(q.getByText("Submit")).toBe(input);
+});
+
+test("custom queries forward extra arguments to matching and both error callbacks", () => {
+  const root = document.createElement("div");
+  root.innerHTML = "<i></i><i></i>";
+  const [query, getAll, get] = buildQueries(
+    (container, tag, start, end) => Array.from(container.querySelectorAll(tag)).slice(start, end),
+    (_, tag, start, end) => `multiple ${tag} at ${start}-${end}`,
+    (_, tag, start, end) => `missing ${tag} at ${start}-${end}`,
+  );
+  expect(query(root, "i", 2, 3)).toBeNull();
+  expect(get(root, "i", 1, 2)).toBe(root.lastChild);
+  expect(() => getAll(root, "i", 2, 3)).toThrow("missing i at 2-3");
+  expect(() => get(root, "i", 0, 2)).toThrow("multiple i at 0-2");
+});
+
+test("an ignored element without a suggested query is still returned", () => {
+  const root = document.createElement("section");
+  root.innerHTML = '<script data-testid="code"></script>';
+  expect(within(root).getAllByTestId("code", { suggest: true })).toEqual([root.firstChild]);
 });
 
 test("repeated text queries still read button input values on every call", () => {

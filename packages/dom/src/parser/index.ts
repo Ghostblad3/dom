@@ -41,7 +41,7 @@ import { DocumentFragment } from "../nodes/DocumentFragment.ts";
 import { DocumentType } from "../nodes/DocumentType.ts";
 import { T, tagId } from "../nodes/tags.ts";
 import { TAG_NAMES as PARSER_TAG_NAMES } from "./tags.ts";
-import { ATTR_NAMES as PARSER_ATTR_NAMES } from "./tokenizer.ts";
+import { ATTR_NAMES as PARSER_ATTR_NAMES, type Tokenizer } from "./tokenizer.ts";
 import {
   ANS_XLINK,
   ANS_XML,
@@ -52,9 +52,10 @@ import {
   NS_MATHML,
   NS_OTHER,
   NS_SVG,
-  ParseOptions,
+  type HTMLParseOptions,
+  type TokenAttributes,
   TreeBuilder,
-  TreeSink,
+  type TreeSink,
 } from "./treebuilder.ts";
 import { attachShadowRoot } from "../nodes/Element.ts";
 
@@ -73,15 +74,7 @@ import {
 
 export { parseXML, PARSERERROR_NS } from "./xml.ts";
 
-/** Options for the HTML parser entry points. */
-export interface HTMLParseOptions {
-  /** Scripting flag (affects <noscript>). Default false: like jsdom, scripts never run here. */
-  scripting?: boolean;
-  /** Declarative shadow roots (`<template shadowrootmode>`): setHTMLUnsafe / parseHTMLUnsafe. */
-  allowDeclarativeShadowRoots?: boolean;
-  /** Parse `<?target data?>` as processing instructions (2026 HTML change; default off). */
-  processingInstructions?: boolean;
-}
+export type { HTMLParseOptions } from "./treebuilder.ts";
 
 /** Maps parser/tags.ts tag id → nodes/tags.ts tag id (0 if unknown). */
 const PARSER_TO_DOM_TAG = new Uint8Array(PARSER_TAG_NAMES.length);
@@ -122,63 +115,50 @@ function setAttributesDetached(
 }
 
 /** The DOM side of the tree builder. Handles index `nodes`. */
-class DomSink extends TreeSink {
-  declare nodes: NodeImpl[];
+class DomSink implements TreeSink {
+  private nodes: (NodeImpl | null)[] = [];
+  used = 0;
   /** Elements whose wrappers want `_childrenChangedSteps()` once their children are complete. */
-  declare hooked: NodeImpl[];
+  private hooked: NodeImpl[] = [];
   /** Document whose mode the parser sets (document parsing only). */
-  declare modeTarget: Document | null;
+  modeTarget: Document | null = null;
   /** Namespace URI for NS_OTHER (fragment context in a non-HTML/SVG/MathML namespace). */
-  declare otherNs: string | null;
+  otherNs: string | null = null;
 
-  constructor() {
-    super();
-    this.nodes = [];
-    this.hooked = [];
-    this.modeTarget = null;
-    this.otherNs = null;
-  }
-
-  begin(modeTarget: Document | null): void {
-    this.nodes.length = 0;
-    this.hooked.length = 0;
-    this.modeTarget = modeTarget;
-    this.otherNs = null;
-  }
-
-  /** Run children-changed hooks and drop references. */
+  /** Run children-changed hooks while nested parses still get their own builder. */
   finish(): void {
     const hooked = this.hooked;
     for (let i = 0; i < hooked.length; i++) (hooked[i].node as Element)._childrenChangedSteps(null);
-    hooked.length = 0;
-    this.nodes.length = 0;
+  }
+
+  /** Keep the handle buffer, never the nodes or document from a finished or failed parse. */
+  clear(): void {
+    this.hooked.length = 0;
+    this.nodes.fill(null, 0, this.used);
+    this.used = 0;
     this.modeTarget = null;
+    this.otherNs = null;
   }
 
   register(impl: NodeImpl): number {
-    const nodes = this.nodes;
-    nodes.push(impl);
-    return nodes.length - 1;
+    const handle = this.used++;
+    this.nodes[handle] = impl;
+    return handle;
+  }
+
+  private node(handle: number): NodeImpl {
+    return this.nodes[handle]!;
   }
 
   private parentOf(parent: number, ref: number): NodeImpl {
-    return parent >= 0 ? this.nodes[parent] : this.nodes[ref].parent!;
+    return parent >= 0 ? this.node(parent) : this.node(ref).parent!;
   }
 
-  override createElement(
-    name: string,
-    ns: number,
-    parent: number,
-    ref: number,
-    names: string[],
-    values: string[],
-    attrNs: number[],
-    count: number,
-    hasNs: boolean,
-  ): number {
-    const doc = this.parentOf(parent, ref).doc;
-    const nsUri = ns === NS_HTML ? HTML_NS : ns === NS_SVG ? SVG_NS : ns === NS_MATHML ? MATHML_NS : this.otherNs;
-    const el = createElementImpl(doc, name, nsUri, null);
+  insertForeignElement(name: string, ns: number, parent: number, ref: number, tok: Tokenizer, hasNs: boolean): number {
+    const p = this.parentOf(parent, ref);
+    const nsUri = ns === NS_SVG ? SVG_NS : ns === NS_MATHML ? MATHML_NS : this.otherNs;
+    const el = createElementImpl(p.doc, name, nsUri, null);
+    const { attrNames: names, attrValues: values, attrIds: attrNs, attrCount: count } = tok;
     if (count !== 0) {
       if (hasNs) {
         for (let i = 0; i < count; i++) {
@@ -193,50 +173,49 @@ class DomSink extends TreeSink {
         setAttributesDetached(el, names, values, count);
       }
     }
-    if (el.tag === T.details && count !== 0) parsedAttributeSteps(el, "open");
-    // Custom elements: "is" value and upgrade reaction (html/custom-elements.ts).
-    if (doc[$customSeen] && ns === NS_HTML) ceParserCreated(el);
     if ((el.flags & F_CHILDREN_HOOK) !== 0) this.hooked.push(el);
+    this.insertAt(el, p, ref);
     return this.register(el);
   }
 
-  override createAndInsertHtmlElement(
+  createHtmlElement(
     name: string,
     tag: number,
     parent: number,
     ref: number,
-    names: string[],
-    values: string[],
-    attrIds: number[],
-    count: number,
+    attrs: TokenAttributes | null,
+    insert: boolean,
   ): number {
     const p = this.parentOf(parent, ref);
     const domTag = tag < PARSER_TO_DOM_TAG.length ? PARSER_TO_DOM_TAG[tag] : 0;
     const el =
       domTag !== 0 ? createHtmlElementByTag(p.doc, name, domTag) : createElementImpl(p.doc, name, HTML_NS, null);
-    if (count !== 0) {
-      setAttributesDetached(el, names, values, count, attrIds);
+    if (attrs !== null && attrs.attrCount !== 0) {
+      setAttributesDetached(el, attrs.attrNames, attrs.attrValues, attrs.attrCount, attrs.attrIds);
       if (domTag === T.details) parsedAttributeSteps(el, "open");
     }
     if (p.doc[$customSeen]) ceParserCreated(el);
     if ((el.flags & F_CHILDREN_HOOK) !== 0) this.hooked.push(el);
-    if (ref < 0) appendDetached(el, p);
-    else insertDetached(el, p, this.nodes[ref]);
+    if (insert) this.insertAt(el, p, ref);
     return this.register(el);
   }
 
-  override insert(parent: number, ref: number, child: number): void {
-    const c = this.nodes[child];
+  private insertAt(node: NodeImpl, parent: NodeImpl, ref: number): void {
+    if (ref < 0) appendDetached(node, parent);
+    else insertDetached(node, parent, this.node(ref));
+  }
+
+  insert(parent: number, ref: number, child: number): void {
+    const c = this.node(child);
     const p = this.parentOf(parent, ref);
     if (c.parent !== null) remove(c, true);
     if (c.doc !== p.doc) adopt(c, p.doc);
-    if (ref < 0) appendDetached(c, p);
-    else insertDetached(c, p, this.nodes[ref]);
+    this.insertAt(c, p, ref);
   }
 
-  override insertText(parent: number, ref: number, text: string): void {
+  insertText(parent: number, ref: number, text: string): void {
     const p = this.parentOf(parent, ref);
-    const r = ref >= 0 ? this.nodes[ref] : null;
+    const r = ref >= 0 ? this.node(ref) : null;
     const prev = r !== null ? r.prev : p.last;
     if (prev !== null && prev.type === TEXT_NODE) {
       prev.data += text;
@@ -247,61 +226,59 @@ class DomSink extends TreeSink {
     else insertDetached(t, p, r);
   }
 
-  override insertComment(parent: number, ref: number, data: string): void {
+  insertComment(parent: number, ref: number, data: string): void {
     const p = this.parentOf(parent, ref);
     const c = new Comment(data, p.doc)[$impl];
-    if (ref < 0) appendDetached(c, p);
-    else insertDetached(c, p, this.nodes[ref]);
+    this.insertAt(c, p, ref);
   }
 
-  override insertProcessingInstruction(parent: number, ref: number, target: string, data: string): void {
+  insertProcessingInstruction(parent: number, ref: number, target: string, data: string): void {
     const p = this.parentOf(parent, ref);
     const c = new ProcessingInstruction(target, data, p.doc)[$impl];
-    if (ref < 0) appendDetached(c, p);
-    else insertDetached(c, p, this.nodes[ref]);
+    this.insertAt(c, p, ref);
   }
 
-  override insertDoctype(doc: number, name: string, publicId: string, systemId: string): void {
-    const p = this.nodes[doc];
+  insertDoctype(doc: number, name: string, publicId: string, systemId: string): void {
+    const p = this.node(doc);
     // https://html.spec.whatwg.org/#the-initial-insertion-mode: only if no doctype/element child yet.
     for (let c = p.first; c !== null; c = c.next) if (c.type === ELEMENT_NODE || c.type === 10) return;
     appendDetached(new DocumentType(p.doc, name, publicId, systemId)[$impl], p);
   }
 
-  override remove(child: number): void {
-    const c = this.nodes[child];
+  remove(child: number): void {
+    const c = this.node(child);
     if (c.parent !== null) remove(c, true);
   }
 
-  override hasParent(node: number): boolean {
-    return this.nodes[node].parent !== null;
+  hasParent(node: number): boolean {
+    return this.node(node).parent !== null;
   }
 
-  override reparentChildren(from: number, to: number): void {
-    const f = this.nodes[from];
-    const t = this.nodes[to];
+  reparentChildren(from: number, to: number): void {
+    const f = this.node(from);
+    const t = this.node(to);
     for (let c = f.first; c !== null; c = f.first) {
       remove(c, true);
       appendDetached(c, t);
     }
   }
 
-  override addMissingAttributes(node: number, names: string[], values: string[], count: number): void {
-    const el = this.nodes[node];
+  addMissingAttributes(node: number, names: string[], values: string[], count: number): void {
+    const el = this.node(node);
     if (el.type !== ELEMENT_NODE) return;
     for (let i = 0; i < count; i++) {
       if (findAttributeByName(el, names[i]) === null) appendAttributeDetached(el, names[i], values[i], null, null);
     }
   }
 
-  override templateContents(template: number): number {
-    const el = this.nodes[template];
+  templateContents(template: number): number {
+    const el = this.node(template);
     const content = (el.node as unknown as { content?: DocumentFragment }).content;
     if (content === undefined || content === null) return template;
     return this.register(content[$impl]);
   }
 
-  override attachDeclarativeShadowRoot(
+  attachDeclarativeShadowRoot(
     host: number,
     mode: string,
     delegatesFocus: boolean,
@@ -309,7 +286,7 @@ class DomSink extends TreeSink {
     slotAssignment: string,
     clonable: boolean,
   ): number {
-    const el = this.nodes[host].node as Element;
+    const el = this.node(host).node as Element;
     if (el[$shadowRoot] != null) return -1;
     try {
       const shadow = attachShadowRoot(
@@ -328,12 +305,12 @@ class DomSink extends TreeSink {
     }
   }
 
-  override associateForm(element: number, form: number): void {
-    const el = this.nodes[element].node as unknown as { _parserAssociateForm?: (form: unknown) => void };
-    if (typeof el._parserAssociateForm === "function") el._parserAssociateForm(this.nodes[form].node);
+  associateForm(element: number, form: number): void {
+    const el = this.node(element).node as unknown as { _parserAssociateForm?: (form: unknown) => void };
+    if (typeof el._parserAssociateForm === "function") el._parserAssociateForm(this.node(form).node);
   }
 
-  override setDocumentMode(mode: number): void {
+  setDocumentMode(mode: number): void {
     const doc = this.modeTarget;
     if (doc !== null)
       doc[$mode] = mode === MODE_QUIRKS ? "quirks" : mode === MODE_LIMITED_QUIRKS ? "limited-quirks" : "no-quirks";
@@ -342,10 +319,11 @@ class DomSink extends TreeSink {
 
 // One builder + sink, reused across parses; a nested parse (e.g. a custom element constructor
 // that sets innerHTML while elements are being created) gets a fresh pair.
-let shared: TreeBuilder | null = null;
+const MAX_RETAINED_HANDLES = 16384;
+let shared: TreeBuilder<DomSink> | null = null;
 let sharedBusy = false;
 
-function acquire(): TreeBuilder {
+function acquire(): TreeBuilder<DomSink> {
   if (!sharedBusy) {
     sharedBusy = true;
     return (shared ??= new TreeBuilder(new DomSink()));
@@ -353,21 +331,15 @@ function acquire(): TreeBuilder {
   return new TreeBuilder(new DomSink());
 }
 
-function release(builder: TreeBuilder): void {
-  if (builder === shared) sharedBusy = false;
-}
-
-const defaultOptions = new ParseOptions();
-const scratchOptions = new ParseOptions();
-
-function toOptions(options: HTMLParseOptions | undefined): ParseOptions {
-  if (options === undefined) return defaultOptions;
-  const o = scratchOptions;
-  o.scripting = options.scripting === true;
-  o.allowDeclarativeShadowRoots = options.allowDeclarativeShadowRoots === true;
-  o.processingInstructions = options.processingInstructions === true;
-  o.iframeSrcdoc = false;
-  return o;
+function release(builder: TreeBuilder<DomSink>): void {
+  if (builder !== shared) return;
+  // The sink allocates all handles, including those that index the builder's typed arrays.
+  if (builder.sink.used > MAX_RETAINED_HANDLES) shared = null;
+  else {
+    builder.release();
+    builder.sink.clear();
+  }
+  sharedBusy = false;
 }
 
 function nsCode(ns: string | null): number {
@@ -389,9 +361,8 @@ export function parseFragment(html: string, context: NodeImpl, options?: HTMLPar
   if (!doc[$isHTML]) return parseXMLFragment(html, context);
   const fragment = new DocumentFragment(doc)[$impl];
   const builder = acquire();
-  const sink = builder.sink as DomSink;
+  const sink = builder.sink;
   try {
-    sink.begin(null);
     const root = sink.register(fragment);
     const ctx = sink.register(context);
     const ns = nsCode(context.ns);
@@ -405,10 +376,9 @@ export function parseFragment(html: string, context: NodeImpl, options?: HTMLPar
     }
     const mode = doc[$mode] === "quirks" ? MODE_QUIRKS : doc[$mode] === "limited-quirks" ? MODE_LIMITED_QUIRKS : 0;
     const encoding = ns === NS_MATHML ? (attr(context, "encoding") ?? "") : "";
-    builder.parseFragment(html, root, ctx, context.name, ns, encoding, form, mode, toOptions(options));
+    builder.parseFragment(html, root, ctx, context.name, ns, encoding, form, mode, options);
     sink.finish();
   } finally {
-    sink.nodes.length = 0;
     release(builder);
   }
   return fragment;
@@ -421,15 +391,14 @@ export function parseFragment(html: string, context: NodeImpl, options?: HTMLPar
 export function parseDocument(html: string, doc: Document, options?: HTMLParseOptions): void {
   const fragment = new DocumentFragment(doc)[$impl];
   const builder = acquire();
-  const sink = builder.sink as DomSink;
+  const sink = builder.sink;
   try {
-    sink.begin(doc);
+    sink.modeTarget = doc;
     doc[$mode] = "no-quirks";
     const root = sink.register(fragment);
-    builder.parseDocument(html, root, toOptions(options));
+    builder.parseDocument(html, root, options);
     sink.finish();
   } finally {
-    sink.nodes.length = 0;
     release(builder);
   }
   // Insert with the normal algorithm: connects the tree, fills the id index, runs hooks.

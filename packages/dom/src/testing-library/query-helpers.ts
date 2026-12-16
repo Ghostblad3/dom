@@ -9,7 +9,6 @@ import {
   attr,
   describeCall,
   F_HTML,
-  F_DATA_ATTRS,
   firstElementChild,
   nextElementInTree,
   prefixFlag,
@@ -18,7 +17,7 @@ import {
   tracing,
   type SpanContext,
 } from "@ctrl/dom/internal";
-import { repeatedValues } from "./query-values.ts";
+import { queryValues } from "./query-values.ts";
 import { getSuggestedQuery, type Variant } from "./suggestions.ts";
 import { resolveNormalizer, textMatcher, type Matcher, type MatcherOptions } from "./matches.ts";
 import { waitForInSpan } from "./wait-for.ts";
@@ -40,9 +39,12 @@ export function getMultipleElementsFoundError(message: string, container: any): 
   );
 }
 
-const repeatedTestIds = repeatedValues((el) =>
-  (el.flags & F_DATA_ATTRS) !== 0 ? (attr(el, "data-testid") ?? "") : "",
-);
+// Bound storage to the fixed attributes used by the built-in queries.
+const attributeKeys = new Map([
+  ["data-testid", {}],
+  ["placeholder", {}],
+  ["alt", {}],
+]);
 
 export function queryAllByAttribute(
   attribute: string,
@@ -53,29 +55,27 @@ export function queryAllByAttribute(
   const matchNormalizer = resolveNormalizer(trim, collapseWhitespace, normalizer);
   const match = textMatcher(exact, text, matchNormalizer);
   const root = implOf(container);
+  const out: any[] = [];
+  const key = attributeKeys.get(attribute);
+  const values = key && queryValues(root, key, text, normalizer);
+  if (values?.ready) return values.collect(match, out);
   const lower = asciiLowercase(attribute);
   // Ours: elements without any aria-* / data-* attribute are skipped without a scan.
   const lowerFlag = prefixFlag(lower);
-  const exactFlag = prefixFlag(attribute);
+  const exactFlag = attribute === lower ? lowerFlag : prefixFlag(attribute);
   // Ours: the matcher runs during the walk. Upstream collects `[attribute]` first; the results
   // differ only if a matcher or normalizer edits the tree (docs/deviations.md).
-  const out: any[] = [];
-  if (
-    attribute === "data-testid" &&
-    typeof text === "string" &&
-    text !== "" &&
-    !normalizer &&
-    repeatedTestIds(root, match, out)
-  )
-    return out;
   for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
     if (n.attrs === null) continue;
     const html = (n.flags & F_HTML) !== 0;
     const flag = html ? lowerFlag : exactFlag;
     if (flag !== 0 && (n.flags & flag) === 0) continue;
     const value = attr(n, html ? lower : attribute);
-    if (value !== null && match(value, n.node)) out.push(n.node);
+    if (value === null) continue;
+    values?.add(value, n);
+    if (match(value, n.node)) out.push(n.node);
   }
+  values?.finish();
   return out;
 }
 
@@ -96,67 +96,47 @@ function shouldSuggest(args: any[]): boolean {
   return suggest !== undefined ? suggest : getConfig().throwSuggestions;
 }
 
-// this accepts a query function and returns a function which throws an error
-// if more than one elements is returned, otherwise it returns the first
-// element or null
-export function makeSingleQuery(allQuery: AnyQuery, getMultipleError: GetErrorFunction<any[]>): AnyQuery {
-  return (container: any, ...args: any[]) => {
-    const els = allQuery(container, ...args);
-    if (els.length > 1) {
-      // Ours: under CTRL_DOM_DEBUG each element prints as its snapshot line(s).
-      const elementStrings =
-        envDebugFormat() !== null
-          ? els.map((element: any) => agentElementSummary(element)).join("\n")
-          : els.map((element: any) => getElementError(null, element).message).join("\n\n");
+type QueryError = GetErrorFunction<any[]>;
 
-      throw getMultipleElementsFoundError(
-        `${getMultipleError(container, ...args)}
+function singleResult(els: any[], container: any, args: any[], getMultipleError: QueryError): any {
+  if (els.length > 1) {
+    // Ours: under CTRL_DOM_DEBUG each element prints as its snapshot line(s).
+    const elementStrings =
+      envDebugFormat() !== null
+        ? els.map((element: any) => agentElementSummary(element)).join("\n")
+        : els.map((element: any) => getElementError(null, element).message).join("\n\n");
+
+    throw getMultipleElementsFoundError(
+      `${getMultipleError(container, ...args)}
 
 Here are the matching elements:
 
 ${elementStrings}`,
-        container,
-      );
-    }
-    return els[0] || null;
-  };
+      container,
+    );
+  }
+  return els[0] || null;
 }
 
-function getSuggestionError(suggestion: { toString(): string }, container: any): Error {
-  return getConfig().getElementError(
-    `A better query is available, try this:
-${suggestion.toString()}
-`,
-    container,
-  );
+function requireMatches(els: any[], container: any, args: any[], getMissingError: QueryError): any[] {
+  if (!els.length) throw getConfig().getElementError(getMissingError(container, ...args), container);
+  return els;
 }
 
-// this accepts a query function and returns a function which throws an error
-// if an empty list of elements is returned
-export function makeGetAllQuery(allQuery: AnyQuery, getMissingError: GetErrorFunction<any[]>): AnyQuery {
-  return (container: any, ...args: any[]) => {
-    const els = allQuery(container, ...args);
-    if (!els.length) {
-      throw getConfig().getElementError(getMissingError(container, ...args), container);
-    }
-    return els;
-  };
+export function makeSingleQuery(allQuery: AnyQuery, getMultipleError: QueryError): AnyQuery {
+  return (container, ...args) => singleResult(allQuery(container, ...args), container, args, getMultipleError);
 }
 
-// this accepts a getter query function and returns a function which calls
-// waitFor and passing a function which invokes the getter.
+export function makeGetAllQuery(allQuery: AnyQuery, getMissingError: QueryError): AnyQuery {
+  return (container, ...args) => requireMatches(allQuery(container, ...args), container, args, getMissingError);
+}
+
 // Ours: `name` labels the span recorded when something subscribes to @ctrl/dom's tracing channel
 // (one span per find, with how many times the getter ran).
 export function makeFindQuery(getter: AnyQuery, name = "find"): AnyQuery {
   return (container: any, text: any, options: any, waitForOptions: any) => {
     const find = (span: SpanContext | null) =>
-      waitForInSpan(
-        () => {
-          return getter(container, text, options);
-        },
-        { container, ...waitForOptions },
-        span,
-      );
+      waitForInSpan(() => getter(container, text, options), { container, ...waitForOptions }, span);
     if (!tracing()) return find(null);
     return tracePromise(QUERY_OP, describeCall(name, [text, options]), async (span) => {
       const result = await find(span);
@@ -170,86 +150,69 @@ const QUERY_OP = "testing-library.query";
 
 const matchCount = (result: unknown): number => (Array.isArray(result) ? result.length : result ? 1 : 0);
 
-/** Ours: a span per call when something subscribes to @ctrl/dom's tracing channel (@ctrl/dom trace.ts). */
-function traceQuery(name: string, query: AnyQuery): AnyQuery {
-  return (container: any, ...args: any[]) => {
-    if (!tracing()) return query(container, ...args);
-    return traceSync(QUERY_OP, describeCall(name, args), (span) => {
-      const result = query(container, ...args);
-      span.data.matches = matchCount(result);
-      return result;
-    });
+function checkSuggestion(container: any, elements: any[], name: string, variant: Variant): void {
+  const first = getSuggestedQuery(elements[0], variant);
+  if (!first || name.endsWith(first.queryName)) return;
+  const message = first.toString();
+  for (let i = 1; i < elements.length; i++) {
+    if (getSuggestedQuery(elements[i], variant)?.toString() !== message) return;
+  }
+  throw getConfig().getElementError(
+    `A better query is available, try this:
+${message}
+`,
+    container,
+  );
+}
+
+export function wrapSingleQueryWithSuggestion(query: AnyQuery, name: string, variant: Variant): AnyQuery {
+  return (container, ...args) => {
+    const element = query(container, ...args);
+    if (element && shouldSuggest(args)) checkSuggestion(container, [element], name, variant);
+    return element;
   };
 }
 
-export const wrapSingleQueryWithSuggestion =
-  (query: AnyQuery, queryAllByName: string, variant: Variant): AnyQuery =>
-  (container: any, ...args: any[]) => {
-    const element = query(container, ...args);
-    if (element && shouldSuggest(args)) {
-      const suggestion = getSuggestedQuery(element, variant);
-      if (suggestion && !queryAllByName.endsWith(suggestion.queryName)) {
-        throw getSuggestionError(suggestion.toString(), container);
-      }
-    }
-    return element;
-  };
-
-export const wrapAllByQueryWithSuggestion =
-  (query: AnyQuery, queryAllByName: string, variant: Variant): AnyQuery =>
-  (container: any, ...args: any[]) => {
+export function wrapAllByQueryWithSuggestion(query: AnyQuery, name: string, variant: Variant): AnyQuery {
+  return (container, ...args) => {
     const els = query(container, ...args);
-    if (els.length && shouldSuggest(args)) {
-      // get a unique list of all suggestion messages.  We are only going to make a suggestion if
-      // all the suggestions are the same
-      const uniqueSuggestionMessages = [
-        ...new Set(els.map((element: any) => getSuggestedQuery(element, variant)?.toString())),
-      ];
-
-      if (
-        // only want to suggest if all the els have the same suggestion.
-        uniqueSuggestionMessages.length === 1 &&
-        !queryAllByName.endsWith(getSuggestedQuery(els[0], variant)!.queryName)
-      ) {
-        throw getSuggestionError(uniqueSuggestionMessages[0] as string, container);
-      }
-    }
-
+    if (els.length && shouldSuggest(args)) checkSuggestion(container, els, name, variant);
     return els;
   };
+}
 
 export function buildQueries(
   queryAllBy: AnyQuery,
-  getMultipleError: GetErrorFunction<any[]>,
-  getMissingError: GetErrorFunction<any[]>,
+  getMultipleError: QueryError,
+  getMissingError: QueryError,
 ): AnyQuery[] {
-  const queryBy = wrapSingleQueryWithSuggestion(
-    makeSingleQuery(queryAllBy, getMultipleError),
-    queryAllBy.name,
-    "query",
-  );
-  const getAllBy = makeGetAllQuery(queryAllBy, getMissingError);
-
-  const getBy = makeSingleQuery(getAllBy, getMultipleError);
-  const getByWithSuggestions = wrapSingleQueryWithSuggestion(getBy, queryAllBy.name, "get");
-  const getAllWithSuggestions = wrapAllByQueryWithSuggestion(
-    getAllBy,
-    queryAllBy.name.replace("query", "get"),
-    "getAll",
-  );
-
-  // Ours: span names ("getByRole") from the queryAllBy* function's name.
-  const by = queryAllBy.name.startsWith("queryAll") ? queryAllBy.name.slice("queryAll".length) : "";
-  const findAllBy = makeFindQuery(wrapAllByQueryWithSuggestion(getAllBy, queryAllBy.name, "findAll"), `findAll${by}`);
-  const findBy = makeFindQuery(wrapSingleQueryWithSuggestion(getBy, queryAllBy.name, "find"), `find${by}`);
-
-  return [
-    traceQuery(`query${by}`, queryBy),
-    traceQuery(`getAll${by}`, getAllWithSuggestions),
-    traceQuery(`get${by}`, getByWithSuggestions),
-    findAllBy,
-    findBy,
-  ];
+  const queryName = queryAllBy.name;
+  const by = queryName.startsWith("queryAll") ? queryName.slice("queryAll".length) : "";
+  // Forward one argument list through matching, validation and suggestions.
+  // Custom queries can accept any number of arguments.
+  function build(variant: Exclude<Variant, "queryAll">): AnyQuery {
+    const name = variant + by;
+    const all = variant === "getAll" || variant === "findAll";
+    const run = (container: any, args: any[]) => {
+      const els = queryAllBy(container, ...args);
+      if (variant !== "query") requireMatches(els, container, args, getMissingError);
+      const result = all ? els : singleResult(els, container, args, getMultipleError);
+      if (els.length && shouldSuggest(args)) checkSuggestion(container, els, queryName, variant);
+      return result;
+    };
+    if (variant === "find" || variant === "findAll") {
+      return makeFindQuery((container, ...args) => run(container, args), name);
+    }
+    return (container, ...args) => {
+      if (!tracing()) return run(container, args);
+      return traceSync(QUERY_OP, describeCall(name, args), (span) => {
+        const result = run(container, args);
+        span.data.matches = matchCount(result);
+        return result;
+      });
+    };
+  }
+  return [build("query"), build("getAll"), build("get"), build("findAll"), build("find")];
 }
 
 /** Built-in queries whose missing and multiple-match errors use the same description. */

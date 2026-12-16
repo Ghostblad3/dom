@@ -232,6 +232,41 @@ Intentionally retained:
   objects;
 - original host globals captured by `installGlobals`.
 
+The HTML parser reuses a tree builder and its DOM sink. It clears the used references
+in `finally` and drops the pair after a parse that used more than 16,384 handles. A nested
+parse gets its own pair. Formatting entries hold the attributes needed for reconstruction and
+can be reused as soon as they leave the active list. For SVG and MathML the builder
+adjusts the current token's attribute names and replaces the HTML attribute IDs with
+namespace codes before the sink consumes it.
+
+The selector engine also keeps one reusable parser with room for up to 4,096 tokens and
+512 syntax tree nodes. `SelectorParser.withList` clears source references after each synchronous
+use and discards larger buffers. Cached selectors own their argument arrays and release sibling
+references after matching. Call `parseSelectorList` for a tree that survives the next parse.
+
+Style rules compiled together can share immutable class and predicate tests. Batches of
+32–511 rules use 128 slots for class tests. Larger batches use 1,024 slots. The ancestor
+filter's hash picks a slot and the exact class name decides whether to reuse it. Replacing
+a slot leaves previously compiled rules intact. Predicate tests are keyed by function identity
+and checked for volatility. Both lookup tables go away when the batch finishes. Each query
+keeps its own sibling positions.
+
+`querySelectorAll` copies matches into a fresh static `NodeList`. After a version change
+the same root and query can refill their private buffer. A nested query during the copy
+gets a separate buffer if it needs to recompute the matches. Removing a subtree drops
+the document's derived caches, including these buffers.
+
+Testing Library records raw strings and nodes during the normal walk for repeated
+text, label, `data-testid`, placeholder and alt queries. Each query and root has one
+entry in the document's derived cache. Its first lookup stores just the version.
+The next walk fills the buffer and publishes its values only after it finishes.
+Combined labels, `aria-labelledby` and button-like input values stay live because
+they can combine strings or read user getters.
+
+Exact and fuzzy queries scan the same raw strings in query order, including native
+labels before `aria-label`. A buffer is refilled after an edit only if it answered
+a query before the edit. Custom matchers and normalizers walk the live tree.
+
 ## Spec deviations
 
 Intentional differences from browser specs and jsdom are documented in

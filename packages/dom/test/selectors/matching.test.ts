@@ -19,7 +19,9 @@ import { createWindow, type Document } from "@ctrl/dom";
 import {
   compileSelectorList,
   matchesSelector,
+  matchesSelectorDirect,
   matchingSpecificity,
+  selectorAttributeNames,
   serializeSelector,
   setHoverTarget,
   setActiveTarget,
@@ -338,6 +340,20 @@ describe("tree-structural pseudo-classes — https://drafts.csswg.org/selectors-
     expect(el.matches(":first-child:last-child:only-child:nth-child(1)")).toBe(true);
   });
 
+  test("sibling predicates skip text and comments and distinguish namespaces after edits", () => {
+    const root = document.body!;
+    root.innerHTML = 'text<a id="a" class="item"></a><!--end-->';
+    const a = root.firstElementChild!;
+    const [only] = compileSelectorList(".item:only-of-type")!.selectors;
+    expect(a.matches(":only-child")).toBe(true);
+    root.append(document.createElementNS("http://www.w3.org/2000/svg", "a"));
+    expect(a.matches(":first-child:not(:last-child):not(:only-child)")).toBe(true);
+    expect(matchesSelectorDirect(only, impl(a), "")).toBe(true);
+    root.append(document.createElement("a"));
+    expect(a.matches(":first-of-type:not(:last-of-type)")).toBe(true);
+    expect(matchesSelectorDirect(only, impl(a), "")).toBe(false);
+  });
+
   test(":empty ignores comments but not text (even whitespace)", () => {
     document.body!.innerHTML = `<p id=a></p><p id=b><!--c--></p><p id=c> </p><p id=d><i></i></p>`;
     expect($$("p:empty")).toEqual(["a", "b"]);
@@ -422,6 +438,20 @@ describe("element-state pseudo-classes — https://html.spec.whatwg.org/#pseudo-
     expect($$(":heading")).toEqual(["a", "b"]);
     expect($$(":heading(3, 4)")).toEqual(["b"]);
   });
+
+  test("cached queries keep their own arguments across later parses", () => {
+    document.body!.innerHTML = '<h2 class="title" lang="fr"></h2>';
+    const title = document.body!.firstElementChild!;
+    expect(title.matches(".title:heading")).toBe(true);
+    expect(title.matches(".title:heading(1)")).toBe(false);
+    expect(title.matches(".title:heading")).toBe(true);
+    expect(title.matches(".title:lang(de, fr)")).toBe(true);
+    expect(title.matches(".title:lang(en)")).toBe(false);
+    expect(() => title.matches(".title:lang(en, fr):not([")).toThrow();
+    expect(title.matches(".title:lang(de, fr)")).toBe(true);
+    expect(title.matches(".title:lang(en)")).toBe(false);
+    expect(title.matches(".title:heading(1)")).toBe(false);
+  });
 });
 
 describe("quirks mode — https://drafts.csswg.org/selectors-4/#case-sensitive", () => {
@@ -453,6 +483,76 @@ describe("internal compiled-selector API (css cascade) — https://drafts.csswg.
   test("invalid lists return null (the rule is dropped)", () => {
     expect(compileSelectorList("a,,b")).toBeNull();
     expect(compileSelectorList("ns|a")).toBeNull();
+  });
+
+  test("class keys also match outside the cascade, including escapes and quirks mode", () => {
+    document.body!.innerHTML = '<div class="sm:Card"></div><div class="sm:card"></div>';
+    const card = impl(document.body!.firstElementChild);
+    const lower = impl(document.body!.lastElementChild);
+    const [plain] = compileSelectorList(".sm\\:Card")!.selectors;
+    const [hover] = compileSelectorList(".sm\\:Card:hover")!.selectors;
+    expect(plain.specificityTuple).toEqual([0, 1, 0]);
+    expect(hover.specificityTuple).toEqual([0, 2, 0]);
+    expect(matchesSelectorDirect(plain, card, "")).toBe(true);
+    expect(matchesSelector(plain, lower)).toBe(false);
+    expect(matchesSelector(plain, card, "::before")).toBe(false);
+    expect(matchesSelector(plain, card, null, { shadowHost: card })).toBe(false);
+    const names: string[] = [];
+    selectorAttributeNames(hover, (name) => names.push(name));
+    expect(names).toEqual([]);
+    expect(matchesSelector(hover, card)).toBe(false);
+    setHoverTarget(card);
+    try {
+      expect(matchesSelectorDirect(hover, card, "")).toBe(true);
+      expect(matchesSelector(hover, lower)).toBe(false);
+      expect(matchesSelector(hover, card, null, { shadowHost: card })).toBe(false);
+    } finally {
+      setHoverTarget(null);
+    }
+    const quirks = createWindow({ html: '<div class="sm:card"></div>' });
+    expect(matchesSelector(plain, impl(quirks.document.body!.firstElementChild))).toBe(true);
+    quirks.close();
+  });
+
+  test("nested compilation during namespace resolution leaves the outer list intact", () => {
+    class Namespaces extends Map<string, string> {
+      override has(prefix: string) {
+        expect(serializeSelector("a:is(.nested, :unknown)>b")).toBe("a:is(.nested, :unknown) > b");
+        return super.has(prefix);
+      }
+    }
+    const namespaces = new Namespaces([["s", "http://www.w3.org/2000/svg"]]);
+    const list = compileSelectorList("s|circle:first-child, h2:lang(fr):not(.hidden)", { namespaces })!;
+    document.body!.innerHTML = '<svg><circle></circle></svg><h2 lang="fr"></h2>';
+    expect(list.selectors).toHaveLength(2);
+    expect(matchesSelector(list.selectors[0], impl(document.querySelector("circle")))).toBe(true);
+    expect(matchesSelector(list.selectors[1], impl(document.querySelector("h2")))).toBe(true);
+  });
+
+  test("compact class selectors use CSS escapes and the same pseudo-classes as compound selectors", () => {
+    expect(compileSelectorList(".\\31 23")!.selectors[0].key).toBe("123");
+    expect(compileSelectorList(".\\z")!.serialized).toBe(".z");
+    expect(compileSelectorList(".-:hover")).toBeNull();
+    expect(compileSelectorList(".item:constructor")).toBeNull();
+    for (const pseudo of ["current", "defined", "only-child", "disabled"]) {
+      const [compact] = compileSelectorList(".item:" + pseudo)!.selectors;
+      const [full] = compileSelectorList("*.item:" + pseudo)!.selectors;
+      expect(compact.specificity).toBe(full.specificity);
+      expect(compact.volatile).toBe(full.volatile);
+    }
+  });
+
+  test("a class hash collision cannot change an earlier rule or its ancestors", () => {
+    // Force every lookup into the same slot, including the two classes in each rule.
+    const options = { batch: { classTests: new Array(1), predicateTests: new Map() } };
+    const [first] = compileSelectorList(".outer > .first:nth-child(1)", options)!.selectors;
+    const [second] = compileSelectorList(".outer > .second:nth-child(2)", options)!.selectors;
+    document.body!.innerHTML = '<div class="outer"><span class="first"></span><span class="second"></span></div>';
+    const outer = document.body!.firstElementChild!;
+    expect(matchesSelector(first, impl(outer.firstElementChild))).toBe(true);
+    expect(matchesSelector(second, impl(outer.lastElementChild))).toBe(true);
+    outer.className = "other";
+    expect(matchesSelector(first, impl(outer.firstElementChild))).toBe(false);
   });
 
   test("@namespace prefixes and default namespace", () => {

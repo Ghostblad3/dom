@@ -31,7 +31,13 @@ import { isAbsoluteColorKeyword, normalizeColor } from "./colors.ts";
 import { CSSStyleDeclaration, type DeclarationOwnerRule } from "./CSSStyleDeclaration.ts";
 import { evaluateMediaQueryList, type MediaQuery, parseMediaQueryList, serializeMediaQueryList } from "./media.ts";
 import { mediaEnvironment } from "../window/media.ts";
-import { compileSelectorList, serializeSelector, type CompiledSelectorList } from "../selectors/internal.ts";
+import {
+  compileSelectorList,
+  selectorBatch,
+  serializeSelector,
+  type CompiledSelectorList,
+  type CompileOptions,
+} from "../selectors/internal.ts";
 import { serializeIdentifier, serializeString } from "../selectors/serialize.ts";
 import { containsNesting, resolveNested, splitSelectorList } from "./selector-info.ts";
 import {
@@ -439,13 +445,14 @@ export class CSSStyleSheet extends StyleSheet {
     const { rules: raws, cleanEnd } = parseStylesheetClean(chunk);
     if (!cleanEnd) return false;
     const created: CSSRule[] = [];
+    const batch = selectorBatch(raws.length);
     for (let i = 0; i < raws.length; i++) {
       const raw = raws[i];
       if (raw.kind === RULE_AT) {
         const name = raw.name.toLowerCase();
         if (name === "import" || name === "namespace" || name === "charset") return false;
       }
-      const rule = createRule(raw, null, this, false, false);
+      const rule = createRule(raw, null, this, false, batch);
       if (rule === null) continue;
       if (!appendableRule(rule)) return false;
       created.push(rule);
@@ -481,6 +488,7 @@ export class CSSStyleSheet extends StyleSheet {
     }
     const { rules: raws, cleanEnd } = parseStylesheetClean(text);
     this[$cleanEnd] = cleanEnd;
+    const batch = selectorBatch(raws.length);
     let seenOther = false;
     for (const raw of raws) {
       const name = raw.kind === RULE_AT ? raw.name.toLowerCase() : "";
@@ -501,7 +509,7 @@ export class CSSStyleSheet extends StyleSheet {
         )
           continue;
       }
-      const rule = createRule(raw, null, this, false, false);
+      const rule = createRule(raw, null, this, false, batch);
       if (rule === null) continue;
       if (
         !(rule instanceof CSSImportRule) &&
@@ -562,7 +570,7 @@ export class CSSStyleSheet extends StyleSheet {
     if (raw === null) throw syntaxError("insertRule", "CSSStyleSheet", text);
     const name = raw.kind === RULE_AT ? raw.name.toLowerCase() : "";
     if (name === "import" && this[$constructed]) throw syntaxError("insertRule", "CSSStyleSheet", text);
-    const created = createRule(raw, null, this, false, false);
+    const created = createRule(raw, null, this, false);
     if (created === null) throw syntaxError("insertRule", "CSSStyleSheet", text);
     // https://drafts.csswg.org/cssom/#insert-a-css-rule step 6 constraints.
     if (created instanceof CSSImportRule) {
@@ -803,7 +811,7 @@ export class CSSGroupingRule extends CSSRule {
     const raw = parseRule(text);
     if (raw === null) throw syntaxError("insertRule", iface, text);
     const nested = this._nestedContext();
-    const created = createRule(raw, this, this.parentStyleSheet, nested, false);
+    const created = createRule(raw, this, this.parentStyleSheet, nested);
     if (created === null || created instanceof CSSImportRule || created instanceof CSSNamespaceRule) {
       if (created instanceof CSSImportRule || created instanceof CSSNamespaceRule) {
         throw new DOMException(
@@ -2738,9 +2746,14 @@ function namespaceOptions(
  * (https://drafts.csswg.org/css-namespaces-3/#prefixes). Returns the compiled list so top-level
  * rules can reuse it directly without compiling a second time when indexed.
  */
-function validateSelectorFor(text: string, nested: boolean, sheet: CSSStyleSheet | null): CompiledSelectorList | null {
+function validateSelectorFor(
+  text: string,
+  nested: boolean,
+  sheet: CSSStyleSheet | null,
+  batch?: CompileOptions,
+): CompiledSelectorList | null {
   if (text === "") return null;
-  const options = namespaceOptions(sheet);
+  const options = namespaceOptions(sheet) ?? batch;
   if (nested) return compileSelectorList(resolveNested(text, ["*"]).join(", "), options);
   if (containsNesting(text)) return compileSelectorList(resolveNested(text, [":scope"]).join(", "), options);
   return compileSelectorList(text, options);
@@ -2798,7 +2811,13 @@ function nestedDeclarations(parent: CSSGroupingRule, decls: RawDecl[]): CSSRule 
 }
 
 /** Creates child rules of a grouping rule (and the nested declarations of a nested group). */
-function fillChildren(rule: CSSGroupingRule, raw: RawRule, sheet: CSSStyleSheet | null, nested: boolean): void {
+function fillChildren(
+  rule: CSSGroupingRule,
+  raw: RawRule,
+  sheet: CSSStyleSheet | null,
+  nested: boolean,
+  batch?: CompileOptions,
+): void {
   const inStyle = nested || rule instanceof CSSStyleRule;
   if (nested && raw.leading !== 0 && !(rule instanceof CSSStyleRule))
     rule[$rules].push(nestedDeclarations(rule, leadingDecls(raw)));
@@ -2809,7 +2828,7 @@ function fillChildren(rule: CSSGroupingRule, raw: RawRule, sheet: CSSStyleSheet 
       if (inStyle) rule[$rules].push(nestedDeclarations(rule, rawDecls(child)));
       continue;
     }
-    const c = createRule(child, rule, sheet, inStyle, false);
+    const c = createRule(child, rule, sheet, inStyle, batch);
     if (c === null || c instanceof CSSImportRule || c instanceof CSSNamespaceRule) continue;
     rule[$rules].push(c);
   }
@@ -2885,13 +2904,12 @@ export function createRule(
   parent: CSSRule | null,
   sheet: CSSStyleSheet | null,
   nested: boolean,
-  inKeyframes: boolean,
+  batch?: CompileOptions,
 ): CSSRule | null {
   let rule: CSSRule | null = null;
   if (raw.kind === RULE_QUALIFIED) {
-    if (inKeyframes) return createKeyframe(raw);
     if (!raw.hasBlock) return null;
-    const compiled = validateSelectorFor(raw.prelude, nested, sheet);
+    const compiled = validateSelectorFor(raw.prelude, nested, sheet, batch);
     if (compiled === null) return null;
     let sr: CSSStyleRule;
     if (raw.lazy !== null) sr = new CSSStyleRule(raw.prelude, null, raw.lazy);
@@ -2907,7 +2925,7 @@ export function createRule(
       sr[$compiledFor] = raw.prelude;
     }
     sr[$parent] = parent;
-    fillChildren(sr, raw, sheet, true);
+    fillChildren(sr, raw, sheet, true, batch);
     return sr;
   }
   const name = raw.name.toLowerCase();
@@ -2917,7 +2935,7 @@ export function createRule(
       if (!raw.hasBlock) return null;
       const r = new CSSMediaRule(prelude);
       r[$parent] = parent;
-      fillChildren(r, raw, sheet, nested);
+      fillChildren(r, raw, sheet, nested, batch);
       rule = r;
       break;
     }
@@ -2925,7 +2943,7 @@ export function createRule(
       if (!raw.hasBlock || prelude === "") return null;
       const r = new CSSSupportsRule(prelude);
       r[$parent] = parent;
-      fillChildren(r, raw, sheet, nested);
+      fillChildren(r, raw, sheet, nested, batch);
       rule = r;
       break;
     }
@@ -2933,7 +2951,7 @@ export function createRule(
       if (!raw.hasBlock) return null;
       const r = new CSSContainerRule(prelude);
       r[$parent] = parent;
-      fillChildren(r, raw, sheet, nested);
+      fillChildren(r, raw, sheet, nested, batch);
       rule = r;
       break;
     }
@@ -2946,7 +2964,7 @@ export function createRule(
         if (names.length > 1) return null;
         const r = new CSSLayerBlockRule(names[0] ?? "");
         r[$parent] = parent;
-        fillChildren(r, raw, sheet, nested);
+        fillChildren(r, raw, sheet, nested, batch);
         rule = r;
       } else {
         if (names.length === 0) return null;
@@ -2958,7 +2976,7 @@ export function createRule(
       if (!raw.hasBlock) return null;
       const r = new CSSScopeRule(prelude);
       r[$parent] = parent;
-      fillChildren(r, raw, sheet, true);
+      fillChildren(r, raw, sheet, true, batch);
       rule = r;
       break;
     }
@@ -2966,7 +2984,7 @@ export function createRule(
       if (!raw.hasBlock) return null;
       const r = new CSSStartingStyleRule();
       r[$parent] = parent;
-      fillChildren(r, raw, sheet, nested);
+      fillChildren(r, raw, sheet, nested, batch);
       rule = r;
       break;
     }
@@ -3072,7 +3090,7 @@ export function createRule(
         }
         const name = asciiLowercase(child.name);
         if (child.kind !== RULE_AT || (name !== "media" && name !== "supports" && name !== "container")) continue;
-        const c = createRule(child, r, sheet, true, false);
+        const c = createRule(child, r, sheet, true, batch);
         if (c !== null) r[$rules].push(c);
       }
       rule = r;

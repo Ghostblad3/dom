@@ -196,15 +196,17 @@ export function textMatcher(
         if (typeof textToMatch !== "string") return false;
         const tLen = textToMatch.length;
         if (tLen < length) return false;
+        // Labels and test IDs often share a prefix. Check the last character
+        // first, allowing whitespace at either end for the normalizer.
+        if (length !== 0) {
+          const cl = textToMatch.charCodeAt(tLen - 1);
+          if (cl !== last && !isRegExpWhitespace(cl)) return false;
+          const c0 = textToMatch.charCodeAt(0);
+          if (c0 !== first && !isRegExpWhitespace(c0)) return false;
+        }
         if (tLen === length) {
           if (textToMatch === m) return true;
           if (!hasSpace) return false;
-        }
-        if (length !== 0) {
-          const c0 = textToMatch.charCodeAt(0);
-          if (c0 !== first && !isRegExpWhitespace(c0)) return false;
-          const cl = textToMatch.charCodeAt(tLen - 1);
-          if (cl !== last && !isRegExpWhitespace(cl)) return false;
         }
         return defaultNormalizer(textToMatch) === m;
       };
@@ -242,7 +244,8 @@ export function resolveNormalizer(
   normalizer: NormalizerFn | undefined,
 ): NormalizerFn {
   if (!normalizer) {
-    if (trim === undefined && collapseWhitespace === undefined) return defaultNormalizer;
+    if ((trim === undefined || trim) && (collapseWhitespace === undefined || collapseWhitespace))
+      return defaultNormalizer;
     return getDefaultNormalizer({ trim, collapseWhitespace });
   }
   if (typeof trim !== "undefined" || typeof collapseWhitespace !== "undefined") {
