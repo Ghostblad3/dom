@@ -41,6 +41,7 @@ import {
   $formAttrSeen,
   $formControlsVersion,
   $ids,
+  $impl,
   $labelsVersion,
   $nameBlanked,
   $nameBlankedValue,
@@ -50,7 +51,7 @@ import {
   $version,
 } from "../keys.ts";
 import { T } from "./tags.ts";
-import { nextElementInTree, shadowRootImpl } from "./traverse.ts";
+import { nextElementInTree, shadowRootImpl, treeRoot } from "./traverse.ts";
 
 /** Connected elements keyed by an attribute value. Allocate a list only when a key is shared. */
 export type ElementIndex = Map<string, NodeImpl | NodeImpl[]>;
@@ -683,8 +684,8 @@ function coreAttributeSteps(el: NodeImpl, localName: string, oldValue: string | 
       }
       break;
     case "href":
-      // Only a null-namespace href on an HTML base can change the document's base URL.
-      if (el.tag === T.base && oldValue !== value) el.doc[$baseVersion] = -1;
+      // Detached bases and those inside shadow trees cannot supply the document URL.
+      if (el.tag === T.base && oldValue !== value && treeRoot(el) === el.doc[$impl]) el.doc[$baseVersion] = -1;
       break;
   }
 }

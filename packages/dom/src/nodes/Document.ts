@@ -31,7 +31,7 @@ import {
 } from "./attributes.ts";
 import { firstElementChild, nextElementInTree, treeRoot } from "./traverse.ts";
 import { cloneNode } from "./clone.ts";
-import { adopt } from "./tree.ts";
+import { adopt, connectingRoot } from "./tree.ts";
 import {
   installNonElementParentNode,
   installParentNode,
@@ -323,6 +323,8 @@ export class Document extends Node {
    */
   override get baseURI(): string {
     if (this[$baseVersion] === null) return this[$baseOverride] ?? fallbackBaseURL(this);
+    // Connected steps can read between sibling insertions sharing one tree version.
+    if (connectingRoot() !== null) return documentBaseURL(this);
     if (this[$baseVersion] === this[$treeVersion] && this[$baseFor] === this[$url]) return this[$baseURL];
     const url = documentBaseURL(this);
     this[$baseURL] = url;

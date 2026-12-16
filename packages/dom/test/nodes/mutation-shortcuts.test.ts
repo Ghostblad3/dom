@@ -30,7 +30,7 @@
  * Web IDL
  *   - operations (the receiver check): https://webidl.spec.whatwg.org/#es-operations
  */
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { createTestWindow } from "../create-test-window.ts";
 import { describeNode, differential, differentialEach, type AnyWindow } from "../../../../tests/compat/src/harness.ts";
 
@@ -200,6 +200,23 @@ describe("document base URL — https://html.spec.whatwg.org/#document-base-url"
     expect(link.href).toBe("https://example.org/assets/guide");
     d.head.replaceChildren();
     expect(link.href).toBe("https://example.org/moved/guide");
+  });
+
+  test("unrelated, same-value and detached writes reuse the cached base URL", () => {
+    const doc = createTestWindow({ url: "http://localhost/" }).document;
+    const other = doc.implementation.createHTMLDocument("");
+    doc.head!.innerHTML = '<base href="/assets/">';
+    using parse = vi.spyOn(URL, "parse");
+    expect(doc.baseURI).toBe("http://localhost/assets/");
+    doc.body!.setAttribute("data-state", "active");
+    doc.head!.firstElementChild!.setAttribute("href", "/assets/");
+    const detached = doc.createElement("base");
+    detached.setAttribute("href", "/new/");
+    doc.adoptNode(other.createElement("base"));
+    expect(doc.baseURI).toBe("http://localhost/assets/");
+    expect(parse.mock.calls.filter(([url]) => url === "/assets/")).toHaveLength(1);
+    doc.head!.prepend(detached);
+    expect(doc.baseURI).toBe("http://localhost/new/");
   });
 
   test("relative bases are recomputed when history changes the document URL", () => {

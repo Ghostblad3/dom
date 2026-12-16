@@ -443,7 +443,6 @@ function spliceFragment(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null
           parent.childCount++;
           if (doc[$descendantCollections]) descendantsInserted(parent, c);
           if ((parent.flags & F_CHILD_ELEMENTS) !== 0) childElementInserted(parent, c, null);
-          invalidateBaseBeforeConnecting(c, doc);
           if (c.first === null && (c.flags & (F_CONNECT_HOOK | F_HAS_SHADOW)) === 0) {
             markConnected(c, doc);
           } else {
@@ -473,9 +472,8 @@ function spliceFragment(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null
 
 function beginBatch(parent: NodeImpl, doc: Document): boolean {
   const connected = (parent.flags & F_CONNECTED) !== 0;
-  // Connected steps can read version-stamped caches. Advance the versions before they run,
-  // as the removals from the fragment used to. The bump at the end invalidates anything they
-  // cached mid-insert; the base cache is also dirtied between siblings when needed.
+  // Advance version-stamped caches before connected steps run. The bump at
+  // the end invalidates anything cached during the batch.
   if (connected) {
     doc[$version]++;
     doc[$treeVersion]++;
@@ -510,7 +508,6 @@ export function connectingRoot(): NodeImpl | null {
 
 /** Mark a newly inserted subtree connected; maintain the id index; run connected hooks. */
 function connectSubtree(root: NodeImpl, doc: Document): void {
-  invalidateBaseBeforeConnecting(root, doc);
   if (root.first === null && (root.flags & (F_CONNECT_HOOK | F_HAS_SHADOW)) === 0) {
     markConnected(root, doc);
     return;
@@ -522,13 +519,6 @@ function connectSubtree(root: NodeImpl, doc: Document): void {
   } finally {
     connecting = outer;
   }
-}
-
-function invalidateBaseBeforeConnecting(root: NodeImpl, doc: Document): void {
-  // The subtree is already linked. A base anywhere in it can affect the first
-  // connected step, even if the walk hasn't reached that base yet. Checking at
-  // each link also handles a base between two frames spliced from one fragment.
-  if ((root.first !== null || root.tag === T.base) && doc[$baseVersion] !== null) doc[$baseVersion] = -1;
 }
 
 function markConnected(node: NodeImpl, doc: Document): void {
@@ -837,7 +827,7 @@ function setNodeDocument(root: NodeImpl, doc: Document): void {
       if (n.ns === HTML_NS && html) n.flags |= F_HTML;
       else n.flags &= ~F_HTML;
       if ((n.flags & F_FORM_ATTR) !== 0) doc[$formAttrSeen] = true;
-      if (n.tag === T.base) doc[$baseVersion] = -1;
+      if (n.tag === T.base) doc[$baseVersion] ??= -1;
       if (isTableCollapseTag(n.tag)) doc[$tableCollapseTagSeen] = true;
       if (n.tag === T.fieldset && findAttributeByNamespace(n, null, "disabled") !== null)
         doc[$disabledFieldsetSeen] = true;

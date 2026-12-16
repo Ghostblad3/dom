@@ -108,7 +108,7 @@ export class Element extends Node {
       const tag = consumePendingTag(localName);
       impl.tag = tag;
       if (tag === T.base) {
-        doc[$baseVersion] = -1;
+        doc[$baseVersion] ??= -1;
         // Base href writes must run the core steps, not the direct attribute write path.
         impl.flags |= F_ATTR_HOOK;
       }

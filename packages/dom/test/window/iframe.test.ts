@@ -47,7 +47,7 @@ describe("child navigable — https://html.spec.whatwg.org/#create-a-new-child-n
 
   test("insertion creates an about:blank window whose parent/top is the outer window", () => {
     const f = frame();
-    window.document.body!.append(f as never);
+    window.document.body!.append(f);
     const inner = f.contentWindow!;
     expect(inner).toBeTruthy();
     expect(inner).not.toBe(window);
@@ -66,7 +66,7 @@ describe("child navigable — https://html.spec.whatwg.org/#create-a-new-child-n
     const uninstall = installGlobals(window, target);
     try {
       const f = frame();
-      window.document.body!.append(f as never);
+      window.document.body!.append(f);
       expect(f.contentWindow!.parent).toBe(target);
       expect(f.contentWindow!.top).toBe(target);
     } finally {
@@ -75,14 +75,14 @@ describe("child navigable — https://html.spec.whatwg.org/#create-a-new-child-n
   });
 
   test("the nested window never becomes the current window", () => {
-    window.document.body!.append(frame() as never);
+    window.document.body!.append(frame());
     expect(currentWindowOrNull()).toBe(window);
   });
 
   test("srcdoc is parsed; src is not fetched but sets the document URL", () => {
     const a = frame({ srcdoc: "<p id=x>hello</p>" });
     const b = frame({ src: "page.html" });
-    window.document.body!.append(a as never, b as never);
+    window.document.body!.append(a, b);
     expect(a.contentDocument!.getElementById("x")!.textContent).toBe("hello");
     expect(a.contentDocument!.URL).toBe("about:srcdoc");
     expect(b.contentDocument!.URL).toBe("http://localhost/app/page.html");
@@ -94,7 +94,7 @@ describe("child navigable — https://html.spec.whatwg.org/#create-a-new-child-n
     const f = frame();
     const load = vi.fn();
     f.addEventListener("load", load);
-    window.document.body!.append(f as never);
+    window.document.body!.append(f);
     expect(load).not.toHaveBeenCalled();
     vi.runAllTimers();
     expect(load).toHaveBeenCalledTimes(1);
@@ -102,12 +102,12 @@ describe("child navigable — https://html.spec.whatwg.org/#create-a-new-child-n
 
   test("removal closes the nested window; reinsertion creates a fresh one", () => {
     const f = frame();
-    window.document.body!.append(f as never);
+    window.document.body!.append(f);
     const first = f.contentWindow!;
     f.remove();
     expect(first.closed).toBe(true);
     expect(f.contentWindow).toBeNull();
-    window.document.body!.append(f as never);
+    window.document.body!.append(f);
     const second = f.contentWindow;
     expect(second?.closed).toBe(false);
     expect(second).not.toBe(first);
@@ -115,7 +115,7 @@ describe("child navigable — https://html.spec.whatwg.org/#create-a-new-child-n
 
   test("closing the outer window closes nested windows", () => {
     const f = frame();
-    window.document.body!.append(f as never);
+    window.document.body!.append(f);
     const inner = f.contentWindow!;
     window.close();
     expect(inner.closed).toBe(true);
@@ -124,13 +124,13 @@ describe("child navigable — https://html.spec.whatwg.org/#create-a-new-child-n
   test("documents without a browsing context do not create nested ones", () => {
     const doc = window.document.implementation.createHTMLDocument("");
     const f = doc.createElement("iframe") as HTMLIFrameElement;
-    doc.body!.append(f as never);
+    doc.body!.append(f);
     expect(f.contentWindow).toBeNull();
   });
 
   test("events in the iframe document propagate to the nested window, not the outer one", () => {
     const f = frame();
-    window.document.body!.append(f as never);
+    window.document.body!.append(f);
     const inner = f.contentWindow!;
     const innerSpy = vi.fn();
     const outerSpy = vi.fn();
@@ -148,7 +148,7 @@ describe("about base URL — https://html.spec.whatwg.org/#concept-document-abou
   test("fallback base URL: about:blank and about:srcdoc documents use their creator's base URL", () => {
     const blank = frame();
     const srcdoc = frame({ srcdoc: "<a href=rel>x</a>" });
-    window.document.body!.append(blank as never, srcdoc as never);
+    window.document.body!.append(blank, srcdoc);
     expect(blank.contentDocument!.baseURI).toBe("http://localhost/app/");
     expect(srcdoc.contentDocument!.baseURI).toBe("http://localhost/app/");
     expect((srcdoc.contentDocument!.querySelector("a") as unknown as { href: string }).href).toBe(
@@ -158,7 +158,7 @@ describe("about base URL — https://html.spec.whatwg.org/#concept-document-abou
 
   test("frames parsed inside srcdoc inherit the container base during parsing", () => {
     const outer = frame({ srcdoc: "<iframe></iframe>" });
-    window.document.body!.append(outer as never);
+    window.document.body!.append(outer);
     const inner = outer.contentDocument!.querySelector("iframe") as HTMLIFrameElement;
     expect(inner.contentDocument!.baseURI).toBe("http://localhost/app/");
   });
@@ -190,7 +190,7 @@ describe("about base URL — https://html.spec.whatwg.org/#concept-document-abou
     base.setAttribute("href", "http://example.com/first/");
     window.document.head!.appendChild(base);
     const f = frame();
-    window.document.body!.append(f as never);
+    window.document.body!.append(f);
     base.setAttribute("href", "http://example.com/changed/");
     expect(window.document.baseURI).toBe("http://example.com/changed/");
     expect(f.contentDocument!.baseURI).toBe("http://example.com/first/");
@@ -198,13 +198,13 @@ describe("about base URL — https://html.spec.whatwg.org/#concept-document-abou
 
   test("a <base> inside the nested document still wins over the about base URL", () => {
     const f = frame({ srcdoc: '<base href="http://example.org/dir/">' });
-    window.document.body!.append(f as never);
+    window.document.body!.append(f);
     expect(f.contentDocument!.baseURI).toBe("http://example.org/dir/");
   });
 
   test("a src URL (not about:) is its own base URL", () => {
     const f = frame({ src: "sub/page.html" });
-    window.document.body!.append(f as never);
+    window.document.body!.append(f);
     expect(f.contentDocument!.baseURI).toBe("http://localhost/app/sub/page.html");
   });
 });
