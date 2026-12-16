@@ -200,8 +200,20 @@ export function dropChildElements(parent: NodeImpl): void {
 
 export function childElementInserted(parent: NodeImpl, node: NodeImpl, child: NodeImpl | null): void {
   if (node.type !== ELEMENT_NODE) return;
-  if (child === null) parent.node[$children]![$coll].children!.push(node.node as Element);
-  else dropChildElements(parent);
+  if (child === null) {
+    const items = parent.node[$children]![$coll].children!;
+    items.push(node.node as Element);
+    // `children[i]` can be read before `length`, so the index getters must already cover it.
+    if (items.length > table.count) ensureIndexGetters(table, items.length);
+  } else dropChildElements(parent);
+}
+
+/**
+ * @internal Called when `children` is read: a parent with more child nodes than the installed
+ * index getters cover gets them now, so `parent.children[i]` works before any `length` read.
+ */
+export function coverChildIndices(collection: HTMLCollection, parent: NodeImpl): void {
+  if (parent.childCount > table.count) collection._snapshot();
 }
 
 export function childElementRemoved(parent: NodeImpl, node: NodeImpl): void {

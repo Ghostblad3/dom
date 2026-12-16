@@ -324,6 +324,16 @@ describe("HTMLCollection — https://dom.spec.whatwg.org/#interface-htmlcollecti
     expect(forms.login).toBe(forms[0]);
     expect(forms.other).toBe(forms[1]);
   });
+
+  test("children[i] resolves past the installed index getters before any length read", () => {
+    const ul = document.createElement("ul");
+    for (let i = 0; i < 12000; i++) ul.append(document.createElement("li"));
+    const expected = document.createElement("li");
+    ul.replaceChild(expected, ul.childNodes[11000]);
+    // Read the index first: no `length`, `item` or iteration has grown the index getters.
+    expect(ul.children[11000]).toBe(expected);
+    expect(ul.children[11999]).toBe(ul.lastElementChild);
+  });
 });
 
 describe("DOMTokenList — https://dom.spec.whatwg.org/#interface-domtokenlist", () => {

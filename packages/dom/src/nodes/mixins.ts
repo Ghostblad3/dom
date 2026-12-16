@@ -21,7 +21,7 @@ import {
 } from "./traverse.ts";
 import { move, preInsert, remove, replace, replaceAll, ensureReplaceAllValidity, tryAppendElements } from "./tree.ts";
 import { querySelector, querySelectorAll } from "../selectors/index.ts";
-import { HTMLCollection } from "../collections/HTMLCollection.ts";
+import { HTMLCollection, coverChildIndices } from "../collections/HTMLCollection.ts";
 import type { NodeList } from "../collections/NodeList.ts";
 import { $children, $coll, $impl } from "../keys.ts";
 import { argumentsRequired } from "../webidl-runtime.ts";
@@ -112,7 +112,9 @@ function wrap(n: NodeImpl | null): Element | null {
 const parentNode = {
   get children(): HTMLCollection {
     const self = this as unknown as Node;
-    return (self[$children] ??= HTMLCollection._childrenOf(self[$impl]));
+    const collection = (self[$children] ??= HTMLCollection._childrenOf(self[$impl]));
+    coverChildIndices(collection, self[$impl]);
+    return collection;
   },
   get firstElementChild(): Element | null {
     return wrap(firstElementChild((this as unknown as Node)[$impl]));
