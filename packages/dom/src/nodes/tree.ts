@@ -39,7 +39,12 @@ import type { NodeImpl } from "./NodeImpl.ts";
 import { nextInTree, shadowIncludingRoot, snapshotChildren } from "./traverse.ts";
 import { ceReactionsPending, flushCEReactions } from "./create.ts";
 import { activeObservers, addTransientObservers, queueTreeMutationRecord } from "../observers/queue.ts";
-import { childElementInserted, childElementRemoved, dropChildElements } from "../collections/HTMLCollection.ts";
+import {
+  childElementInserted,
+  childElementRemoved,
+  dropChildElements,
+  ensureCollectionIndexGetters,
+} from "../collections/HTMLCollection.ts";
 import { NodeList } from "../collections/NodeList.ts";
 import {
   markRangeAncestors,
@@ -415,6 +420,7 @@ function spliceFragment(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null
       }
       parent.last = last;
       parent.childCount += count;
+      if ((parent.flags & F_CHILD_ELEMENTS) !== 0) ensureCollectionIndexGetters(parent.childCount);
       for (let c: NodeImpl | null = first; c !== null; c = c.next) c.parent = parent;
     } else {
       // Connected parent: link and connect each child in order so hooks (e.g. <details name>)
@@ -431,6 +437,7 @@ function spliceFragment(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null
           else prevLast.next = c;
           parent.last = c;
           parent.childCount++;
+          if ((parent.flags & F_CHILD_ELEMENTS) !== 0) childElementInserted(parent, c, null);
           if (c.first === null && (c.flags & (F_CONNECT_HOOK | F_HAS_SHADOW)) === 0) {
             markConnected(c, doc);
           } else {

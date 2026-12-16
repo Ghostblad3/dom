@@ -87,7 +87,11 @@ export class HTMLCollection {
 
   /** @internal Element children of `root` (ParentNode.children). */
   static _childrenOf(root: NodeImpl): HTMLCollection {
-    return new HTMLCollection(root, true, null, true);
+    const collection = new HTMLCollection(root, true, null, true);
+    // A caller can hold this collection and read a new index without touching length.
+    root.flags |= F_CHILD_ELEMENTS;
+    if (root.childCount > table.count) collection._snapshot();
+    return collection;
   }
 
   /**
@@ -126,7 +130,6 @@ export class HTMLCollection {
         for (let c = s.root.first; c !== null; c = c.next)
           if (c.type === ELEMENT_NODE) children.push(c.node as Element);
         s.children = children;
-        s.root.flags |= F_CHILD_ELEMENTS;
       }
       if (s.childStart !== 0) compactChildren(s, children);
       if (children.length > table.count) ensureIndexGetters(table, children.length);
@@ -203,19 +206,28 @@ export function dropChildElements(parent: NodeImpl): void {
   const s = parent.node[$children]![$coll];
   s.children = null;
   s.childStart = 0;
-  parent.flags &= ~F_CHILD_ELEMENTS;
 }
 
 export function childElementInserted(parent: NodeImpl, node: NodeImpl, child: NodeImpl | null): void {
   if (node.type !== ELEMENT_NODE) return;
-  if (child === null) parent.node[$children]![$coll].children!.push(node.node as Element);
-  else dropChildElements(parent);
+  const s = parent.node[$children]![$coll];
+  const items = s.children;
+  if (items) {
+    const n = items.length - s.childStart + 1;
+    if (child === null) items.push(node.node as Element);
+    else dropChildElements(parent);
+    if (n > table.count) ensureIndexGetters(table, n);
+  } else if (parent.childCount > table.count) {
+    // Without a snapshot, childCount bounds the element count even after a prepend.
+    ensureIndexGetters(table, parent.childCount);
+  }
 }
 
 export function childElementRemoved(parent: NodeImpl, node: NodeImpl): void {
   if (node.type !== ELEMENT_NODE) return;
   const s = parent.node[$children]![$coll];
-  const items = s.children!;
+  const items = s.children;
+  if (!items) return;
   const start = s.childStart;
   if (items[items.length - 1] === node.node) {
     items.pop();

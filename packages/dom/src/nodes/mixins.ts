@@ -125,7 +125,7 @@ const parentNode = {
     const root = self[$impl];
     if ((root.flags & F_CHILD_ELEMENTS) !== 0) {
       const state = self[$children]![$coll];
-      return state.children!.length - state.childStart;
+      if (state.children) return state.children.length - state.childStart;
     }
     let count = 0;
     for (let c = root.first; c !== null; c = c.next) if (c.type === ELEMENT_NODE) count++;
