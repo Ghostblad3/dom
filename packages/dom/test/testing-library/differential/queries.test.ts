@@ -361,6 +361,42 @@ describe("ByRole — https://github.com/testing-library/dom-testing-library/blob
         return [initial, referenced, renamed, names()];
       },
     },
+    {
+      name: "button names with decorative icons follow edits, CSS visibility and naming overrides",
+      html: `<style>.gone { visibility: hidden }</style>
+        <button id="action" title="Fallback"><svg><path></path></svg><span>  Edit   item </span></button>
+        <label>Referenced</label><span id="reference">Referenced</span>`,
+      run: (l, c) => {
+        const button = c.querySelector("button");
+        const caption = button.querySelector("span");
+        const names = () =>
+          ["Edit item", "Rename item", "Fallback", "Referenced", "Icon Rename item"].map((name) =>
+            l.queryAllByRole(c, "button", { name }),
+          );
+        const label = c.querySelector("label");
+        const initial = names();
+        caption.textContent = "Rename item";
+        const renamed = names();
+        caption.className = "gone";
+        const hidden = names();
+        caption.className = "";
+        label.htmlFor = "action";
+        const nativeLabel = names();
+        label.removeAttribute("for");
+        caption.setAttribute("aria-label", "Referenced");
+        const ariaLabel = names();
+        caption.removeAttribute("aria-label");
+        const svg = button.querySelector("svg");
+        svg.style.display = "block";
+        const blockIcon = names();
+        const title = c.ownerDocument.createElementNS(svg.namespaceURI, "title");
+        title.textContent = "Icon";
+        svg.append(title);
+        const titled = names();
+        button.setAttribute("aria-labelledby", "reference");
+        return [initial, renamed, hidden, nativeLabel, ariaLabel, blockIcon, titled, names()];
+      },
+    },
     // An icon in a control adds nothing to its name from content (aria/src/accname.ts isSilentSvg
     // skips it); each button below has an SVG that must not be skipped, or one that may.
     {
@@ -396,6 +432,8 @@ describe("ByRole — https://github.com/testing-library/dom-testing-library/blob
           names,
           l.queryAllByRole(c, "button", { name: "PlainPlain" }),
           l.queryAllByRole(c, "button", { name: "Plain" }),
+          l.queryAllByRole(c, "button", { name: /^(Before After|InlineJoined)$/ }),
+          l.queryAllByRole(c, "button", { name: /^(Before|Inline)$/ }),
         ];
       },
     },

@@ -696,14 +696,45 @@ export function directAriaLabelMayMatch(root: NodeImpl, name: string): boolean |
   return flat === "" ? null : flat === name;
 }
 
+/** A button with one text source (possibly wrapped in a span) and otherwise decorative content. */
+function buttonTextSource(root: NodeImpl): NodeImpl | null {
+  let text: NodeImpl | null = null;
+  for (let child = root.first; child !== null; child = child.next) {
+    if (child.type === COMMENT_NODE) continue;
+    // Decorative icons contribute nothing to the name, so they are skipped.
+    if (child.type === ELEMENT_NODE && child.ns === SVG_NS && isSilentSvg(child)) continue;
+    // A second contribution would need whitespace joining rules; leave it to the full algorithm.
+    if (text !== null) return null;
+    if (child.type === TEXT_NODE) {
+      text = child;
+      continue;
+    }
+    // Only a plain span qualifies: aria/role attributes could change its name contribution.
+    if (child.tag !== T.span || (child.flags & (F_ARIA_ATTRS | F_ROLE_ATTR)) !== 0) return null;
+    const leaf = child.first;
+    if (leaf === null || leaf !== child.last || leaf.type !== TEXT_NODE) return null;
+    // Hidden spans are excluded from the name, so bail out and let the full algorithm decide.
+    if (
+      ((child.flags & F_HIDDEN_OR_POPOVER) !== 0 && attr(child, "hidden") !== null) ||
+      isDisplayNone(child) ||
+      isVisibilityHidden(child)
+    )
+      return null;
+    text = leaf;
+  }
+  return text;
+}
+
 /**
- * When `root` is a single-text-node leaf whose visible accessible name is purely its flat text
- * (no `aria-label`/`aria-labelledby`/`aria-owns`, no host-language special alt/label), returns
- * that flat text without checking CSS visibility. Returns `null` for everything else.
+ * Flat name of a simple text leaf or button, assuming the root itself is visible.
+ * The caller must not enable pseudo-element content or use a custom style getter.
  */
-export function fastVisibleLeafNameImpl(root: NodeImpl, flavor: Flavor): string | null {
+export function fastVisibleContentNameImpl(root: NodeImpl, flavor: Flavor): string | null {
   const child = root.first;
-  if (child === null || child !== root.last || child.type !== TEXT_NODE) return null;
+  if (child === null) return null;
+  // Buttons may also hold icons plus one text source; every other role needs a lone text node.
+  const singleText = child === root.last && child.type === TEXT_NODE;
+  if (!singleText && root.tag !== T.button) return null;
   const rootRole = daaGetRole(root, flavor);
   if (rootRole === null || prohibitsNaming(rootRole, flavor) || !allowsNameFromContent(rootRole)) return null;
   const tag = anyTag(root);
@@ -720,7 +751,8 @@ export function fastVisibleLeafNameImpl(root: NodeImpl, flavor: Flavor): string 
     return null;
   if ((root.flags & F_ARIA_ATTRS) !== 0) {
     if (
-      ariaAttr(root, "aria-labelledby") !== null ||
+      // Presence check: any `aria-labelledby`, whatever its value, disables the shortcut.
+      findAttr(root, "aria-labelledby") !== null ||
       ariaAttr(root, "aria-label") !== null ||
       ariaAttr(root, "aria-owns") !== null
     )
@@ -733,7 +765,10 @@ export function fastVisibleLeafNameImpl(root: NodeImpl, flavor: Flavor): string 
     const labels = labelsOf(root);
     if (labels !== null && labels.length !== 0) return null;
   }
-  const text = asFlatString(child.data);
+  const source = singleText ? child : buttonTextSource(root);
+  if (source === null) return null;
+  // With only one text contribution, CSS display can add spaces only at its edges.
+  const text = asFlatString(source.data);
   return text === "" ? null : text;
 }
 

@@ -11,7 +11,7 @@ import {
   tlRoleMatcher,
   computeAccessibleNameImpl,
   computeAccessibleDescriptionImpl,
-  fastVisibleLeafNameImpl,
+  fastVisibleContentNameImpl,
   directAriaLabelMayMatch,
   isInaccessibleImpl,
   isSubtreeInaccessibleImpl,
@@ -75,8 +75,8 @@ export const aria = {
       const labelMayMatch = directAriaLabelMayMatch(el, name);
       if (labelMayMatch !== null) return labelMayMatch ? null : false;
     }
-    const leafName = fastVisibleLeafNameImpl(el, 5);
-    return leafName === null ? null : match(leafName, el.node);
+    const contentName = fastVisibleContentNameImpl(el, 5);
+    return contentName === null ? null : match(contentName, el.node);
   },
   /** Testing Library's `isInaccessible(element)` (default subtree check, memoized per node). */
   isInaccessible: isInaccessibleImpl,
