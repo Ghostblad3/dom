@@ -33,6 +33,7 @@ import { ceReactionsPending, flushCEReactions } from "./create.ts";
 import { clearParserAssociation, isListed } from "../html/forms/form-associated.ts";
 import { checkNamedOwner } from "../html/forms/past-names.ts";
 import {
+  $baseVersion,
   $externalFormNames,
   $benign,
   $controlNamesVersion,
@@ -680,6 +681,10 @@ function coreAttributeSteps(el: NodeImpl, localName: string, oldValue: string | 
         if ((el.flags & F_PARSER_FORM) !== 0 && isListed(el)) clearParserAssociation(el);
         if ((el.flags & F_PAST_NAMES) !== 0) checkNamedOwner(el);
       }
+      break;
+    case "href":
+      // Only a null-namespace href on an HTML base can change the document's base URL.
+      if (el.tag === T.base && oldValue !== value) el.doc[$baseVersion] = -1;
       break;
   }
 }

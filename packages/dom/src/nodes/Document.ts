@@ -197,9 +197,9 @@ export class Document extends Node {
   declare [$aboutBase]: string | null;
   /** https://dom.spec.whatwg.org/#document-base-url-override (set when cloning a document). */
   declare [$baseOverride]: string | null;
-  /** Cached document base URL, valid while `[$baseVersion] === [$version]` and `[$baseFor] === [$url]`. */
+  /** Cached document base URL, stamped with the tree version and document URL. */
   declare [$baseURL]: string;
-  /** Null until the first HTML base element is created here or adopted into this document. */
+  /** null = no HTML base seen; -1 = dirty; otherwise the tree version of the cached URL. */
   declare [$baseVersion]: number | null;
   declare [$baseFor]: string;
 
@@ -318,15 +318,15 @@ export class Document extends Node {
   }
 
   /**
-   * https://html.spec.whatwg.org/#document-base-url — without a base element, a mutation
-   * between URL reads (e.g. decorating links) cannot change which base to use.
+   * https://html.spec.whatwg.org/#document-base-url — unrelated attribute and text
+   * writes (e.g. decorating links) cannot change which base to use.
    */
   override get baseURI(): string {
     if (this[$baseVersion] === null) return this[$baseOverride] ?? fallbackBaseURL(this);
-    if (this[$baseVersion] === this[$version] && this[$baseFor] === this[$url]) return this[$baseURL];
+    if (this[$baseVersion] === this[$treeVersion] && this[$baseFor] === this[$url]) return this[$baseURL];
     const url = documentBaseURL(this);
     this[$baseURL] = url;
-    this[$baseVersion] = this[$version];
+    this[$baseVersion] = this[$treeVersion];
     this[$baseFor] = this[$url];
     return url;
   }

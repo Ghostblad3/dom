@@ -12,9 +12,14 @@
  * document URL set to the resolved `src`.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createWindow, currentWindowOrNull, installGlobals, type Window } from "@ctrl/dom";
-
-type Frame = HTMLElement & { contentWindow: Window | null; contentDocument: Document | null };
+import {
+  createWindow,
+  currentWindowOrNull,
+  installGlobals,
+  MutationObserver,
+  type HTMLIFrameElement,
+  type Window,
+} from "@ctrl/dom";
 
 let window: Window;
 
@@ -27,8 +32,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function frame(attrs: Record<string, string> = {}): Frame {
-  const el = window.document.createElement("iframe") as unknown as Frame;
+function frame(attrs: Record<string, string> = {}): HTMLIFrameElement {
+  const el = window.document.createElement("iframe") as HTMLIFrameElement;
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
   return el;
 }
@@ -118,7 +123,7 @@ describe("child navigable — https://html.spec.whatwg.org/#create-a-new-child-n
 
   test("documents without a browsing context do not create nested ones", () => {
     const doc = window.document.implementation.createHTMLDocument("");
-    const f = doc.createElement("iframe") as unknown as Frame;
+    const f = doc.createElement("iframe") as HTMLIFrameElement;
     doc.body!.append(f as never);
     expect(f.contentWindow).toBeNull();
   });
@@ -154,8 +159,30 @@ describe("about base URL — https://html.spec.whatwg.org/#concept-document-abou
   test("frames parsed inside srcdoc inherit the container base during parsing", () => {
     const outer = frame({ srcdoc: "<iframe></iframe>" });
     window.document.body!.append(outer as never);
-    const inner = outer.contentDocument!.querySelector("iframe") as unknown as Frame;
+    const inner = outer.contentDocument!.querySelector("iframe") as HTMLIFrameElement;
     expect(inner.contentDocument!.baseURI).toBe("http://localhost/app/");
+  });
+
+  test("observed fragment insertion resolves each frame against the base available at its insertion", () => {
+    const doc = window.document;
+    const body = doc.body!;
+    const fragment = doc.createDocumentFragment();
+    const first = frame({ src: "child" });
+    const base = doc.createElement("base");
+    base.setAttribute("href", "https://example.org/assets/");
+    const last = frame({ src: "child" });
+    fragment.append(first, base, last);
+    expect(doc.baseURI).toBe("http://localhost/app/");
+    const observer = new MutationObserver(() => {});
+    observer.observe(body, { childList: true });
+    try {
+      body.appendChild(fragment);
+      expect(first.contentDocument!.URL).toBe("http://localhost/app/child");
+      expect(last.contentDocument!.URL).toBe("https://example.org/assets/child");
+      expect(observer.takeRecords()[0]?.addedNodes.length).toBe(3);
+    } finally {
+      observer.disconnect();
+    }
   });
 
   test("the about base URL is a snapshot taken at creation, not a live view of the container's base URL", () => {

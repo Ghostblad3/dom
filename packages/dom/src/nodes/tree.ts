@@ -443,6 +443,7 @@ function spliceFragment(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null
           parent.childCount++;
           if (doc[$descendantCollections]) descendantsInserted(parent, c);
           if ((parent.flags & F_CHILD_ELEMENTS) !== 0) childElementInserted(parent, c, null);
+          invalidateBaseBeforeConnecting(c, doc);
           if (c.first === null && (c.flags & (F_CONNECT_HOOK | F_HAS_SHADOW)) === 0) {
             markConnected(c, doc);
           } else {
@@ -472,10 +473,9 @@ function spliceFragment(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null
 
 function beginBatch(parent: NodeImpl, doc: Document): boolean {
   const connected = (parent.flags & F_CONNECTED) !== 0;
-  // Connected steps read caches stamped with the document version (the base URL an <iframe>
-  // resolves its src against, after a <base> earlier in the same fragment): move it on before
-  // they run, as the removals from the fragment used to. The bump at the end covers what the
-  // steps cached themselves.
+  // Connected steps can read version-stamped caches. Advance the versions before they run,
+  // as the removals from the fragment used to. The bump at the end invalidates anything they
+  // cached mid-insert; the base cache is also dirtied between siblings when needed.
   if (connected) {
     doc[$version]++;
     doc[$treeVersion]++;
@@ -510,6 +510,7 @@ export function connectingRoot(): NodeImpl | null {
 
 /** Mark a newly inserted subtree connected; maintain the id index; run connected hooks. */
 function connectSubtree(root: NodeImpl, doc: Document): void {
+  invalidateBaseBeforeConnecting(root, doc);
   if (root.first === null && (root.flags & (F_CONNECT_HOOK | F_HAS_SHADOW)) === 0) {
     markConnected(root, doc);
     return;
@@ -521,6 +522,13 @@ function connectSubtree(root: NodeImpl, doc: Document): void {
   } finally {
     connecting = outer;
   }
+}
+
+function invalidateBaseBeforeConnecting(root: NodeImpl, doc: Document): void {
+  // The subtree is already linked. A base anywhere in it can affect the first
+  // connected step, even if the walk hasn't reached that base yet. Checking at
+  // each link also handles a base between two frames spliced from one fragment.
+  if ((root.first !== null || root.tag === T.base) && doc[$baseVersion] !== null) doc[$baseVersion] = -1;
 }
 
 function markConnected(node: NodeImpl, doc: Document): void {

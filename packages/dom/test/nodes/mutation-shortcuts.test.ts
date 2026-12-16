@@ -201,11 +201,82 @@ describe("document base URL — https://html.spec.whatwg.org/#document-base-url"
     d.head.replaceChildren();
     expect(link.href).toBe("https://example.org/moved/guide");
   });
+
+  test("relative bases are recomputed when history changes the document URL", () => {
+    const w = createTestWindow({ url: "https://example.org/start/" });
+    const d = w.document;
+    d.head!.innerHTML = '<base href="assets/">';
+    expect(d.baseURI).toBe("https://example.org/start/assets/");
+    w.history.replaceState(null, "", "/other/");
+    expect(d.baseURI).toBe("https://example.org/other/assets/");
+  });
+
+  differential("base lookup tracks href writes and tree order even after warming the cache", (w) => {
+    const d = w.document;
+    d.head.innerHTML = '<base href="https://example.org/first/"><base href="https://example.org/second/">';
+    const first = d.head.firstChild;
+    const second = d.head.lastChild;
+    const baseURIs = [d.baseURI];
+    first.setAttribute("href", "https://example.org/updated/");
+    baseURIs.push(d.baseURI);
+    first.getAttributeNode("href").value = "https://example.org/through-attr/";
+    baseURIs.push(d.baseURI);
+    d.head.insertBefore(second, first);
+    baseURIs.push(d.baseURI);
+    second.removeAttribute("href");
+    second.setAttributeNS("urn:test", "href", "https://example.org/ignored/");
+    baseURIs.push(d.baseURI);
+    return baseURIs;
+  });
+
+  differential("base and relative link reads stay in sync during mixed tree and attribute churn", (w) => {
+    const d = w.document;
+    const link = d.body.appendChild(d.createElement("a"));
+    link.href = "guide";
+    const bases = Array.from({ length: 8 }, () => d.createElement("base"));
+    let state = 0x757553;
+    const next = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0);
+    const reads: string[] = [];
+    for (let i = 0; i < 384; i++) {
+      const base = bases[(next() >>> 16) % bases.length];
+      switch ((next() >>> 16) % 8) {
+        case 0:
+          d.head.append(base);
+          break;
+        case 1:
+          d.head.prepend(base);
+          break;
+        case 2:
+          base.remove();
+          break;
+        case 3:
+          base.setAttributeNS(null, "href", `https://example.org/ns-${i}/`);
+          break;
+        case 4:
+          base.removeAttribute("href");
+          break;
+        case 5: {
+          const href = d.createAttribute("href");
+          href.value = `https://example.org/attr-${i}/`;
+          base.setAttributeNode(href);
+          break;
+        }
+        case 6:
+          base.setAttribute("target", "_blank");
+          break;
+        case 7:
+          link.setAttribute("data-iteration", String(i));
+          break;
+      }
+      reads.push(d.baseURI, link.href);
+    }
+    return reads;
+  });
 });
 
 describe("connected steps run against the document as it is — https://dom.spec.whatwg.org/#concept-node-insert", () => {
   // Step 7.7 runs each node's insertion steps with the earlier nodes already in the document, and
-  // document.baseURI (https://html.spec.whatwg.org/#document-base-url) is cached by document version.
+  // document.baseURI is cached by tree version, which need not change between connected steps.
   test.each([
     ["append(base, iframe)", (d: AnyWindow, base: AnyWindow, frame: AnyWindow) => d.body.append(base, frame)],
     [
@@ -231,6 +302,27 @@ describe("connected steps run against the document as it is — https://dom.spec
         "https://example.org/new/child",
         "https://example.org/new/child",
       ]);
+    },
+  );
+
+  test.each(["base", "subtree"])(
+    "each iframe in an inserted fragment sees only the base elements linked so far (%s)",
+    (shape) => {
+      const d = createTestWindow({ url: "http://localhost/" }).document as AnyWindow;
+      const fragment = d.createDocumentFragment();
+      const first = d.createElement("iframe");
+      const last = d.createElement("iframe");
+      first.src = "child";
+      last.src = "child";
+      const base = d.createElement("base");
+      base.href = "https://example.org/new/";
+      const middle = shape === "base" ? base : d.createElement("section");
+      if (middle !== base) middle.appendChild(base);
+      fragment.append(first, middle, last);
+      expect(d.baseURI).toBe("http://localhost/");
+      d.body.appendChild(fragment);
+      expect(first.contentDocument.URL).toBe("http://localhost/child");
+      expect(last.contentDocument.URL).toBe("https://example.org/new/child");
     },
   );
 });

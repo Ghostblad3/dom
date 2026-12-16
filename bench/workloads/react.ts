@@ -677,48 +677,55 @@ const filterOptions: Workload = {
   },
 };
 
-const articleLinks: Workload = {
-  id: "react/article-links",
-  title: "Render an article and mark external links in a layout effect",
-  kind: "react",
-  iterations: 12,
-  warmup: 3,
-  setup({ React, rtl, window }) {
-    const html = Array.from(
-      { length: 250 },
-      (_, i) =>
-        `<p>See <a href="/guide/${i}">Section ${i}</a> or <a href="https://example.org/${i}">reference ${i}</a>.</p>`,
-    ).join("");
-    function Article() {
-      const ref = React.useRef<HTMLElement>(null);
-      React.useLayoutEffect(() => {
-        for (const link of ref.current!.querySelectorAll<HTMLAnchorElement>("a[href]")) {
-          if (link.origin !== window.location.origin) {
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
+function articleLinks(withBaseTarget: boolean): Workload {
+  return {
+    id: withBaseTarget ? "react/article-links-base-target" : "react/article-links",
+    title: `Render an article and mark external links in a layout effect${withBaseTarget ? " with a document base target" : ""}`,
+    kind: "react",
+    iterations: 12,
+    warmup: 3,
+    setup({ React, rtl, window }) {
+      const base = withBaseTarget ? window.document.head.appendChild(window.document.createElement("base")) : null;
+      if (base !== null) base.target = "_blank";
+      const html = Array.from(
+        { length: 250 },
+        (_, i) =>
+          `<p>See <a href="/guide/${i}">Section ${i}</a> or <a href="https://example.org/${i}">reference ${i}</a>.</p>`,
+      ).join("");
+      function Article() {
+        const ref = React.useRef<HTMLElement>(null);
+        React.useLayoutEffect(() => {
+          for (const link of ref.current!.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+            if (link.origin !== window.location.origin) {
+              link.target = "_blank";
+              link.rel = "noopener noreferrer";
+            }
           }
-        }
-      }, []);
-      return React.createElement("article", { ref, dangerouslySetInnerHTML: { __html: html } });
-    }
-    return {
-      run() {
-        return rtl.render(React.createElement(Article));
-      },
-      verify(view: any) {
-        const links = view.container.querySelectorAll("a");
-        eq(links.length, 500, "links");
-        for (let i = 0; i < links.length; i++) {
-          eq(links[i].target, i % 2 ? "_blank" : "", "link target");
-          eq(links[i].rel, i % 2 ? "noopener noreferrer" : "", "link relation");
-        }
-      },
-      afterEach() {
-        rtl.cleanup();
-      },
-    };
-  },
-};
+        }, []);
+        return React.createElement("article", { ref, dangerouslySetInnerHTML: { __html: html } });
+      }
+      return {
+        run() {
+          return rtl.render(React.createElement(Article));
+        },
+        verify(view: any) {
+          const links = view.container.querySelectorAll("a");
+          eq(links.length, 500, "links");
+          for (let i = 0; i < links.length; i++) {
+            eq(links[i].target, i % 2 ? "_blank" : "", "link target");
+            eq(links[i].rel, i % 2 ? "noopener noreferrer" : "", "link relation");
+          }
+        },
+        afterEach() {
+          rtl.cleanup();
+        },
+        close() {
+          base?.remove();
+        },
+      };
+    },
+  };
+}
 
 const gridIndices: Workload = {
   id: "react/grid-indices",
@@ -1574,7 +1581,8 @@ export const reactWorkloads: Workload[] = [
   validateNamedFields,
   tabRadioGroups,
   chooseProject,
-  articleLinks,
+  articleLinks(false),
+  articleLinks(true),
   stackTrace,
   filterOptions,
   gridIndices,
