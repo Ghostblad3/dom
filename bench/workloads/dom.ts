@@ -94,12 +94,12 @@ function liveChildren(id: string, count: number, mixed = false): Workload {
 export const domWorkloads: Workload[] = [
   {
     id: "dom/shadow-slot-rename",
-    title: "Rename a slot and redistribute light children in a 250-slot shadow tree",
+    title: "Rename a slot and redistribute light children across 251 slots with 250 distinct names",
     kind: "dom",
     // happy-dom does not expose the expected assignedSlot after a slot rename.
     configs: ["jsdom", "ctrl-dom"],
-    iterations: 60,
-    warmup: 15,
+    iterations: 75,
+    warmup: 25,
     setup({ document }) {
       const host = document.body.appendChild(document.createElement("div"));
       const root = host.attachShadow({ mode: "open" });
@@ -120,7 +120,9 @@ export const domWorkloads: Workload[] = [
         verify() {
           const winner = renamed ? fallback : first;
           eq(child.assignedSlot, winner, "first matching slot");
-          eq(winner.assignedNodes()[0], child, "assigned child");
+          const assigned = winner.assignedNodes();
+          eq(assigned.length, 1, "one assigned child");
+          eq(assigned[0], child, "assigned child");
           eq((renamed ? first : fallback).assignedNodes().length, 0, "inactive slot");
           eq(last.assignedNodes()[0], host.lastChild, "unaffected assignment");
         },
