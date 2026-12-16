@@ -1228,9 +1228,9 @@ const iconButtonQueries: Workload = {
   },
 };
 
-const iconTextButtonQueries = (rename: boolean): Workload => ({
-  id: rename ? "react/icon-text-button-queries" : "react/icon-text-button-queries-unchanged",
-  title: `Find${rename ? " and rename" : ""} ten text buttons with icons in a 200-row list`,
+const iconTextButtonQueries = (mode: "rename" | "unchanged" | "split"): Workload => ({
+  id: `react/icon-text-button-queries${mode === "rename" ? "" : `-${mode}`}`,
+  title: `Find${mode === "unchanged" ? "" : " and rename"} ten buttons with icons and ${mode === "split" ? "split " : ""}labels in a 200-row list`,
   kind: "react",
   warmup: 5,
   iterations: 30,
@@ -1255,9 +1255,13 @@ const iconTextButtonQueries = (rename: boolean): Workload => ({
         h("path", { d: "m15 5 4 4" }),
         h("circle", { cx: 12, cy: 12, r: 3 }),
       );
-    const rows = Array.from({ length: 200 }, (_, i) =>
-      h("li", { key: i }, h("button", null, icon(), h("span", null, `Edit item ${i}`))),
-    );
+    const split = mode === "split";
+    const rows = Array.from({ length: 200 }, (_, i) => {
+      const button = split
+        ? h("button", null, icon(), h("span", null, "Edit"), " ", h("span", null, `item ${i}`))
+        : h("button", null, icon(), h("span", null, `Edit item ${i}`));
+      return h("li", { key: i }, button);
+    });
     const view = rtl.render(h("ul", null, rows));
     const buttons = view.container.querySelectorAll("button");
     const picks = Array.from({ length: 10 }, (_, k) => (k * 37 + 11) % rows.length);
@@ -1269,10 +1273,10 @@ const iconTextButtonQueries = (rename: boolean): Workload => ({
         const found = [];
         for (const i of picks) {
           const button = view.getByRole("button", { name: `${before} item ${i}` });
-          if (rename) button.querySelector("span").textContent = `${after} item ${i}`;
+          if (mode !== "unchanged") button.querySelector("span").textContent = split ? after : `${after} item ${i}`;
           found.push(button);
         }
-        if (rename) renamed = !renamed;
+        if (mode !== "unchanged") renamed = !renamed;
         return found;
       },
       verify(found: any) {
@@ -1581,8 +1585,9 @@ export const reactWorkloads: Workload[] = [
   fieldQueries("attribute"),
   fieldQueries("label"),
   iconButtonQueries,
-  iconTextButtonQueries(true),
-  iconTextButtonQueries(false),
+  iconTextButtonQueries("rename"),
+  iconTextButtonQueries("unchanged"),
+  iconTextButtonQueries("split"),
   jestDomMatchers,
   asyncFlows,
   churn,

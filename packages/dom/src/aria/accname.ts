@@ -207,10 +207,10 @@ function isHidden(n: NodeImpl, gcs: GetComputedStyle | null): boolean {
   return isDisplayNone(n) || isVisibilityHidden(n);
 }
 
-function displayIsInline(ctx: Ctx, n: NodeImpl): boolean {
-  const gcs = ctx.gcs;
-  if (gcs !== null) return gcs(wrapperOf(n)).getPropertyValue("display") === "inline";
-  return isDisplayInline(n);
+/** Even an empty non-inline element separates the text on either side. */
+function withDisplaySpacing(n: NodeImpl, text: string, gcs: GetComputedStyle | null): string {
+  const inline = gcs === null ? isDisplayInline(n) : gcs(wrapperOf(n)).getPropertyValue("display") === "inline";
+  return inline ? text : ` ${text} `;
 }
 
 /** getTextualContent(getComputedStyle(node, pseudo)) */
@@ -320,9 +320,7 @@ function childText(ctx: Ctx, child: NodeImpl, isEmbeddedInLabel: boolean): strin
     return child.data;
   }
   const result = computeTextAlternative(ctx, child, isEmbeddedInLabel, false, true);
-  // TODO (upstream): unclear why display affects the delimiter, see https://github.com/w3c/accname/issues/3
-  if (child.type === ELEMENT_NODE && !displayIsInline(ctx, child)) return ` ${result} `;
-  return result;
+  return child.type === ELEMENT_NODE ? withDisplaySpacing(child, result, ctx.gcs) : result;
 }
 
 function slotAssignedNodes(slot: NodeImpl): NodeImpl[] | null {
@@ -695,24 +693,31 @@ export function directAriaLabelMayMatch(root: NodeImpl, name: string): boolean |
   return flat === "" ? null : flat === name;
 }
 
-/** With a single text source, CSS display can add whitespace only at the edges. */
-function buttonTextSource(root: NodeImpl): NodeImpl | null {
-  let source: NodeImpl | null = null;
+/** Mirror computeMiscTextAlternative for flat button content, skipping spacing at the edges. */
+function buttonText(root: NodeImpl): string | null {
+  let out = "";
   for (let child = root.first; child !== null; child = child.next) {
-    if (child.type === COMMENT_NODE || child.ns === SVG_NS) continue;
-    if (source !== null) return null;
-    source = child;
+    if (child.type === TEXT_NODE) {
+      out += child.data;
+      continue;
+    }
+    if (child.type === COMMENT_NODE) continue;
+    if (child.ns === SVG_NS) {
+      if (out !== "" && child.next !== null) out += withDisplaySpacing(child, "", null);
+      continue;
+    }
+    if (child.tag !== T.span || (child.flags & (F_ARIA_ATTRS | F_ROLE_ATTR)) !== 0) return null;
+    const text = child.first;
+    if (text === null || text !== child.last || text.type !== TEXT_NODE || isHidden(child, null)) return null;
+    if (out === "" && child.next === null) out = text.data;
+    else out += withDisplaySpacing(child, text.data.trim(), null);
   }
-  if (source === null) return null;
-  // Avoid scanning SVG subtrees twice when multiple labels need the full algorithm.
+  if (out === "") return null;
+  // Wait until the label qualifies so a nested label doesn't make us walk a large SVG twice.
   for (let child = root.first; child !== null; child = child.next) {
     if (child.ns === SVG_NS && ariaAttr(child, "aria-hidden") !== "true" && !isSilentSvg(child)) return null;
   }
-  if (source.type === TEXT_NODE) return source;
-  if (source.tag !== T.span || (source.flags & (F_ARIA_ATTRS | F_ROLE_ATTR)) !== 0) return null;
-  const text = source.first;
-  if (text === null || text !== source.last || text.type !== TEXT_NODE || isHidden(source, null)) return null;
-  return text;
+  return out;
 }
 
 /** Before checking visibility, only prefilter leaves. Walking a button's subtree must wait
@@ -755,9 +760,9 @@ function fastContentName(root: NodeImpl, rootRole: string | null, knownVisible: 
   if (knownVisible) {
     if (root.ns !== HTML_NS && attr(root, "hidden") !== null) return "";
   } else if (isHidden(root, null)) return "";
-  const source = singleText ? child : buttonTextSource(root);
+  const source = singleText ? child.data : buttonText(root);
   if (source === null || labelsOf(root)?.length) return null;
-  const text = asFlatString(source.data);
+  const text = asFlatString(source);
   return text === "" ? null : text;
 }
 

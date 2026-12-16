@@ -371,6 +371,31 @@ describe("ByRole — https://github.com/testing-library/dom-testing-library/blob
       },
     },
     {
+      name: "split button labels follow inline and block spacing across edits",
+      html: `<button><span>  Open </span><!-- gap --><svg style="display:inline"><path></path></svg><span> menu </span></button>`,
+      run: (l, c) => {
+        const button = c.querySelector("button");
+        const icon = button.querySelector("svg");
+        const end = button.lastElementChild;
+        const names = () =>
+          ["Openmenu", "Open menu", "Open", "Open list"].map((name) => l.queryAllByRole(c, "button", { name }));
+        const inline = names();
+        icon.style.display = "block";
+        const blockIcon = names();
+        icon.style.display = "inline";
+        end.style.display = "block";
+        const blockSpan = names();
+        end.hidden = true;
+        const hidden = names();
+        end.hidden = false;
+        end.style.display = "inline";
+        end.before(" ");
+        const spaced = names();
+        end.setAttribute("aria-label", "list");
+        return [inline, blockIcon, blockSpan, hidden, spaced, names()];
+      },
+    },
+    {
       name: "button names with decorative icons follow edits, CSS visibility and naming overrides",
       html: `<style>.gone { visibility: hidden }</style>
         <button id="action" title="Fallback"><svg><path></path></svg><span>  Edit   item </span></button>

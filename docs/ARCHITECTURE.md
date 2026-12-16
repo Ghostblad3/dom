@@ -272,8 +272,9 @@ a query before the edit. Custom matchers and normalizers walk the live tree.
 
 Role queries can check a single text node before testing visibility. For buttons
 with icons, the accessible-name algorithm checks its cache before walking the
-subtree. On a miss, it can use one text node or a plain visible span alongside
-decorative SVGs and comments. Labels and richer content use the full algorithm.
+subtree. On a miss, it can combine text nodes and plain visible spans alongside
+decorative SVGs and comments. Non-inline elements separate adjacent text, even
+when the element is a silent icon. Associated labels and richer content use the full algorithm.
 
 ## Spec deviations
 
