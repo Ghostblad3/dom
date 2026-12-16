@@ -13,7 +13,7 @@ import type { NodeImpl } from "../../nodes/NodeImpl.ts";
 import { F_ATTR_HOOK, F_CHILDREN_HOOK, F_CONNECT_HOOK, HTML_NS } from "../../nodes/constants.ts";
 import { T } from "../../nodes/tags.ts";
 import { nextInTree, nextSkippingChildren } from "../../nodes/traverse.ts";
-import { HTMLCollection } from "../../collections/HTMLCollection.ts";
+import { HTMLCollection, indexDescendants } from "../../collections/HTMLCollection.ts";
 import { bool, contentAttr, parseNonNegativeInteger, str, ulong } from "../reflect.ts";
 import { hasDatalistAncestor, isActuallyDisabled } from "./form-associated.ts";
 import {
@@ -185,7 +185,7 @@ export class HTMLSelectElement extends HTMLElement {
 
   /** https://html.spec.whatwg.org/#dom-select-options */
   get options(): HTMLOptionsCollection {
-    return (this[$options] ??= new HTMLOptionsCollection(this[$impl]));
+    return (this[$options] ??= indexDescendants(new HTMLOptionsCollection(this[$impl])));
   }
 
   get length(): number {
@@ -226,7 +226,7 @@ export class HTMLSelectElement extends HTMLElement {
 
   /** https://html.spec.whatwg.org/#dom-select-selectedoptions */
   get selectedOptions(): HTMLCollection {
-    return (this[$selectedOptions] ??= new SelectedOptionsCollection(this[$impl], false, null));
+    return (this[$selectedOptions] ??= indexDescendants(new SelectedOptionsCollection(this[$impl])));
   }
 
   /** https://html.spec.whatwg.org/#dom-select-selectedindex */

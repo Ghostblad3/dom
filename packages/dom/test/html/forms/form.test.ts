@@ -208,6 +208,15 @@ describe("form owner scope — https://html.spec.whatwg.org/#form-owner", () => 
 });
 
 describe("form named properties — https://html.spec.whatwg.org/#the-form-element:supported-property-names", () => {
+  test("elements enumerates each ID and name in first-seen order, skipping built-ins", () => {
+    document.body!.innerHTML =
+      '<form id="f"><input id="a" name="first"><input name="first"><input id="b" name="a"><input name="item"></form>';
+    const elements = $("f").elements;
+    expect(Object.getOwnPropertyNames(elements)).toEqual(["0", "1", "2", "3", "a", "first", "b"]);
+    elements[0].remove();
+    expect(Object.getOwnPropertyNames(elements)).toEqual(["0", "1", "2", "first", "b", "a"]);
+  });
+
   test("form.name and form[i] return controls; the past names map survives a rename", () => {
     document.body!.innerHTML =
       "<form id=f><input name=email id=e><img name=logo id=i><input type=radio name=r><input type=radio name=r></form>";

@@ -114,10 +114,12 @@ export const $disabledFieldsetSeen: unique symbol = key("disabledFieldsetSeen");
 /**
  * Document: sticky gates for the mutation algorithms' optional work, set once a node of it was
  * observed by a MutationObserver (observers/queue.ts addRegistration), an element of it got a
- * shadow root (nodes/slots.ts) or custom elements came into use for it (html/custom-elements.ts),
+ * shadow root (nodes/slots.ts), a descendant collection was exposed (collections/HTMLCollection.ts)
+ * or custom elements came into use for it (html/custom-elements.ts),
  * and carried to the new document on adoption (nodes/tree.ts adopt).
  */
 export const $observed: unique symbol = key("observed");
+export const $descendantCollections: unique symbol = key("descendantCollections");
 export const $shadowSeen: unique symbol = key("shadowSeen");
 export const $customSeen: unique symbol = key("customSeen");
 export const $forLabels: unique symbol = key("forLabels");

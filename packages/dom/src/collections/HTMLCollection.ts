@@ -12,11 +12,8 @@
 // select.options, table.rows, ...) use `Document[$treeVersion]` so setting a class or
 // `selected` on each member while iterating does not make every read rebuild the list.
 //
-// Indexed access (`coll[0]`) is Proxy-free: accessor properties on HTMLCollection.prototype
-// (collections/indexed.ts). Named access (`coll.foo`) needs a Proxy, which costs every property
-// read, so the base class does NOT install one; `namedItem()` always works, and subclasses
-// that need `coll.name` access (HTMLFormControlsCollection: `form.elements.username`) wrap
-// instances with `withNamedProperties()`.
+// Indexed reads use getters on HTMLCollection.prototype. Only collections with named access
+// (form.elements and document.forms) need a Proxy, which also handles new indices.
 //
 // State is kept in ONE non-enumerable own symbol-keyed property (`[$coll]`, keys.ts) so that
 // (a) `Object.keys(coll)` / `Object.getOwnPropertyNames(coll)` stay clean for jest/pretty-format
@@ -29,15 +26,16 @@
 // Everything else (length, item, namedItem, indexed access, iteration) goes through
 // `_snapshot()`.
 
+import { nodeCache, type NodeCache } from "../nodes/cache.ts";
 import { cachedSnapshot, storeSnapshot } from "../nodes/derived.ts";
 import { ELEMENT_NODE, F_CHILD_ELEMENTS, HTML_NS } from "../nodes/constants.ts";
 import type { Element } from "../nodes/Element.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import { attr } from "../nodes/attributes.ts";
 import { nextElementInTree } from "../nodes/traverse.ts";
-import { ensureIndexGetters, lazyIndexGetterTable, isArrayIndex } from "./indexed.ts";
+import { arrayIndex, ensureIndexGetters, lazyIndexGetterTable, isArrayIndex } from "./indexed.ts";
 import { CollectionIterator, defineCollectionIterator, iterableTarget } from "./iterator.ts";
-import { $children, $coll, $impl, $items, $treeVersion, $version } from "../keys.ts";
+import { $children, $coll, $descendantCollections, $impl, $items, $treeVersion, $version } from "../keys.ts";
 
 export type ElementFilter = (el: NodeImpl) => boolean;
 
@@ -99,7 +97,7 @@ export class HTMLCollection {
    * `filter` reads only tag names and namespaces.
    */
   static _descendants(root: NodeImpl, structural: boolean, filter: ElementFilter | null): HTMLCollection {
-    return new HTMLCollection(root, false, filter, structural);
+    return indexDescendants(new HTMLCollection(root, false, filter, structural));
   }
 
   /**
@@ -169,18 +167,18 @@ export class HTMLCollection {
 
   /** https://dom.spec.whatwg.org/#ref-for-dfn-supported-property-names */
   _supportedPropertyNames(): string[] {
-    const names: string[] = [];
+    const names = new Set<string>();
     const s = this[$coll];
     const items = s.children ?? this._snapshot();
     for (let i = s.childStart; i < items.length; i++) {
       const impl = items[i][$impl];
-      if (impl.id !== "" && !names.includes(impl.id)) names.push(impl.id);
+      if (impl.id !== "") names.add(impl.id);
       if (impl.ns === HTML_NS) {
         const n = attr(impl, "name");
-        if (n !== null && n !== "" && !names.includes(n)) names.push(n);
+        if (n !== null && n !== "") names.add(n);
       }
     }
-    return names;
+    return [...names];
   }
 
   [index: number]: Element;
@@ -267,6 +265,52 @@ defineCollectionIterator(HTMLCollection, values, false);
 
 const table = lazyIndexGetterTable(HTMLCollection.prototype, tableItem);
 
+// All filters on a root share one upper bound. Even an attribute change can make
+// every descendant match, without giving length or item() a chance to run first.
+function countDescendants(root: NodeImpl): number {
+  let count = 0;
+  for (let n = nextElementInTree(root, root); n !== null; n = nextElementInTree(n, root)) count++;
+  return count;
+}
+
+/** Register a publicly exposed collection once per root. Internal snapshots need no getters. */
+export function indexDescendants<C extends HTMLCollection>(collection: C): C {
+  const root = collection[$coll].root;
+  const cache = nodeCache(root);
+  if (cache.descendantBound === -1) {
+    root.doc[$descendantCollections] = true;
+    const count = countDescendants(root);
+    cache.descendantBound = count;
+    ensureIndexGetters(table, count);
+  }
+  return collection;
+}
+
+/** Charge an inserted subtree or a whole fragment to each collection root above it. */
+export function descendantsInserted(parent: NodeImpl, first: NodeImpl, last = first): void {
+  if (first === last && first.type !== ELEMENT_NODE) return;
+  let added = first === last && first.first === null ? 1 : 0;
+  for (let root: NodeImpl | null = parent; root !== null; root = root.parent) {
+    const cache = root.cache as NodeCache | null;
+    if (cache === null || cache.descendantBound === -1) continue;
+    if (added === 0) {
+      for (let n = first; ; n = n.next!) {
+        if (n.type === ELEMENT_NODE) added += 1 + countDescendants(n);
+        if (n === last) break;
+      }
+      if (added === 0) return;
+    }
+    let count = cache.descendantBound + added;
+    if (count > table.count) {
+      // Removals make the bound conservative. Recount before growing so repeated
+      // moves or replacements can't keep installing more getters.
+      count = countDescendants(root);
+      if (count > table.count / 2) ensureIndexGetters(table, Math.max(count, table.count + 1));
+    }
+    cache.descendantBound = count;
+  }
+}
+
 function tableItem(self: object, i: number): unknown {
   return indexedMember(self as HTMLCollection, i);
 }
@@ -305,16 +349,14 @@ const namedProperties: ProxyHandler<HTMLCollection> = {
     // result needs `in` to tell an absent key, which may be a name, from a member that is undefined.
     const value = key === "length" ? target.length : target[key as keyof HTMLCollection];
     if (value !== undefined || typeof key === "symbol" || key in target) return value;
-    // A large index can arrive before any snapshot has installed its prototype getter.
+    // Form controls can live outside the form, so a subtree bound cannot cover them.
     if (isArrayIndex(key)) return target.item(Number(key)) ?? undefined;
     return target.namedItem(key) ?? undefined;
   },
   has(target, key) {
-    if (typeof key === "string" && !(key in target)) {
-      return isArrayIndex(key) ? Number(key) < target.length : target.namedItem(key) !== null;
-    }
-    if (typeof key === "string" && isArrayIndex(key)) return Number(key) < target.length;
-    return Reflect.has(target, key);
+    const i = arrayIndex(key);
+    if (i >= 0) return i < target.length;
+    return key in target || (typeof key === "string" && target.namedItem(key) !== null);
   },
   ownKeys(target) {
     const keys: (string | symbol)[] = [];

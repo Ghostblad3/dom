@@ -37,7 +37,7 @@ import { setAttribute } from "../nodes/attributes.ts";
 import { fnCollection, indexInSnapshot } from "./collection.ts";
 import { installConstraintValidation, type ConstraintValidation, type ValidityState } from "./forms/validation.ts";
 import { currentDocument } from "../window/current.ts";
-import { descendantMembers, type HTMLCollection } from "../collections/HTMLCollection.ts";
+import { descendantMembers, indexDescendants, type HTMLCollection } from "../collections/HTMLCollection.ts";
 import { $customValidity, $impl, $validity } from "../keys.ts";
 import { defineConstants } from "../webidl-runtime.ts";
 import { queueElementTask } from "./events.ts";
@@ -429,7 +429,8 @@ function pushRows(section: NodeImpl, out: Element[]): void {
 function rowsOf(parent: NodeImpl): HTMLCollection {
   let rows = rowCollections.get(parent);
   if (rows === undefined) {
-    rows = fnCollection(parent, parent.tag === T.table ? fillTableRows : pushRows);
+    // A rowIndex read needs only the snapshot. Expose indices when script asks for .rows.
+    rows = fnCollection(parent, parent.tag === T.table ? fillTableRows : pushRows, false);
     rowCollections.set(parent, rows);
   }
   return rows;
@@ -586,7 +587,7 @@ export class HTMLTableElement extends HTMLElement {
     return el;
   }
   get rows(): HTMLCollection {
-    return rowsOf(this[$impl]);
+    return indexDescendants(rowsOf(this[$impl]));
   }
   /** https://html.spec.whatwg.org/#dom-table-insertrow */
   insertRow(index = -1): Element {
@@ -631,7 +632,7 @@ str(HTMLTableColElement, "align ch=char chOff=charoff vAlign=valign width");
 
 export class HTMLTableSectionElement extends HTMLElement {
   get rows(): HTMLCollection {
-    return rowsOf(this[$impl]);
+    return indexDescendants(rowsOf(this[$impl]));
   }
   insertRow(index = -1): Element {
     index = Number(index) | 0;

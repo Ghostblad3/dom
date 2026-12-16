@@ -3,7 +3,7 @@
 // (stamped with the tree version), so a fill must depend only on the tree and tag names. The class
 // is named HTMLCollection so pretty-format and `constructor.name` match browsers.
 
-import { HTMLCollection as Base } from "../collections/HTMLCollection.ts";
+import { HTMLCollection as Base, indexDescendants } from "../collections/HTMLCollection.ts";
 import type { Element } from "../nodes/Element.ts";
 import type { NodeImpl } from "../nodes/NodeImpl.ts";
 import { $fill } from "../keys.ts";
@@ -23,8 +23,9 @@ const FnCollection = class HTMLCollection extends Base {
   }
 };
 
-export function fnCollection(root: NodeImpl, fill: Fill): Base {
-  return new FnCollection(root, fill);
+export function fnCollection(root: NodeImpl, fill: Fill, indexed = true): Base {
+  const collection = new FnCollection(root, fill);
+  return indexed ? indexDescendants(collection) : collection;
 }
 
 // A row or option walk usually asks for adjacent positions. The hint holds only a

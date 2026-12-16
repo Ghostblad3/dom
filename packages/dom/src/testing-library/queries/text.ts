@@ -65,12 +65,27 @@ function queryAllByText(
     values?.finish();
     return out;
   }
-  // Match the selector relative to the container. Upstream filters ignored nodes before any
-  // matcher or normalizer runs, so callbacks may detach or reclassify later candidates.
-  const candidates = Array.from<Element>(container.querySelectorAll(selector));
-  if (includeRoot) candidates.unshift(container);
-  const eligible = ignore ? candidates.filter((node) => !node.matches(ignore as string)) : candidates;
-  return eligible.filter((node) => match(getNodeTextImpl(implOf(node)), node));
+  // querySelectorAll fixes membership even if a callback detaches later candidates.
+  const candidates: NodeListOf<Element> = container.querySelectorAll(selector);
+  const out: Element[] = [];
+  if (ignore && !isScriptStyleIgnore(ignore)) {
+    // Custom ignore selectors must run before a matcher or normalizer can change the DOM.
+    if (includeRoot && !container.matches(ignore)) out.push(container);
+    for (let i = 0; i < candidates.length; i++) {
+      const node = candidates[i];
+      if (!node.matches(ignore as string)) out.push(node);
+    }
+    return out.filter((node) => match(getNodeTextImpl(implOf(node)), node));
+  }
+  // Script and style names cannot change, so a single pass is enough.
+  if (includeRoot && (!ignore || !isScriptOrStyle(root)) && match(getNodeTextImpl(root), container))
+    out.push(container);
+  for (let i = 0; i < candidates.length; i++) {
+    const node = candidates[i];
+    const impl = implOf(node);
+    if ((!ignore || !isScriptOrStyle(impl)) && match(getNodeTextImpl(impl), node)) out.push(node);
+  }
+  return out;
 }
 
 const getMultipleError: GetErrorFunction<[unknown]> = (c, text) => `Found multiple elements with the text: ${text}`;

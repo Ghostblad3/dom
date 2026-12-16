@@ -126,6 +126,38 @@ test("repeated queries use current text, test IDs, tree order and normalization"
   expect(q.queryByTestId("B")).toBeNull();
 });
 
+test("filtered text queries keep the root and detached matches in order", () => {
+  const root = document.createElement("section");
+  root.innerHTML = "Root<button>First</button><script>Ignored</script><button>Last</button>";
+  const [first, script, last] = root.children;
+  const result = within(root).queryAllByText(
+    (text: string) => {
+      if (text === "Root") last.remove();
+      return true;
+    },
+    { selector: "section, button, script" },
+  );
+  expect(result).toEqual([root, first, last]);
+  expect(within(root).queryAllByText("Ignored", { selector: "script", ignore: false })).toEqual([script]);
+});
+
+test("custom ignore selectors run before text matchers can change later candidates", () => {
+  const root = document.createElement("section");
+  root.innerHTML = "<button>First</button><button hidden>Ignored</button><button>Last</button>";
+  const [first, ignored, last] = root.children;
+  const result = within(root).queryAllByText(
+    (text: string) => {
+      if (text === "First") {
+        ignored.removeAttribute("hidden");
+        last.setAttribute("hidden", "");
+      }
+      return true;
+    },
+    { selector: "button", ignore: "[hidden]" },
+  );
+  expect(result).toEqual([first, last]);
+});
+
 test("query buffers keep duplicate matches in order and drop stale values when refilled", () => {
   const root = document.createElement("section");
   const padded = "\uFEFFRed\t  apple\u00a0";

@@ -43,7 +43,7 @@ import { isValidDoctypeName, isValidElementLocalName, isXMLName, validateAndExtr
 import { Range } from "../traversal/Range.ts";
 import { TreeWalker, NodeIterator, type NodeFilterArg } from "../traversal/TreeWalker.ts";
 import { Selection } from "../traversal/Selection.ts";
-import { withNamedProperties, type HTMLCollection } from "../collections/HTMLCollection.ts";
+import { withNamedProperties, HTMLCollection } from "../collections/HTMLCollection.ts";
 import { inheritsAboutBase } from "../window/origin.ts";
 import type { Window } from "../window/Window.ts";
 import type { Location } from "../window/Location.ts";
@@ -90,6 +90,7 @@ import {
   $ranges,
   $iterators,
   $observed,
+  $descendantCollections,
   $shadowSeen,
   $customSeen,
   $selection,
@@ -148,6 +149,8 @@ export class Document extends Node {
   declare [$observed]: boolean;
   /** An element of this document has had a shadow root attached (sticky; gates slot assignment, nodes/slots.ts). */
   declare [$shadowSeen]: boolean;
+  /** A live descendant collection may need more index getters on insertion. */
+  declare [$descendantCollections]: boolean;
   /**
    * Custom elements are in use for this document (sticky): its window's registry has a definition,
    * or an element of it got an "is" value or a definition (html/custom-elements.ts).
@@ -231,6 +234,7 @@ export class Document extends Node {
     defineHidden(this, $iterators, null);
     defineHidden(this, $observed, false);
     defineHidden(this, $shadowSeen, false);
+    defineHidden(this, $descendantCollections, false);
     defineHidden(this, $customSeen, false);
     defineHidden(this, $derived, null);
     defineHidden(this, $forLabels, null);
@@ -533,7 +537,7 @@ export class Document extends Node {
   /** document.forms supports named access (`document.forms.login`), so it is the Proxy-wrapped variant. */
   get forms(): HTMLCollection {
     return (this[$forms] ??= withNamedProperties(
-      cachedCollection(this[$impl], "\u0001forms", true, (el) => el.tag === T.form && el.ns === HTML_NS),
+      new HTMLCollection(this[$impl], false, (el) => el.tag === T.form && el.ns === HTML_NS, true),
     ));
   }
 
