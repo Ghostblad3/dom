@@ -1,5 +1,12 @@
 import { $version, derivedCache, type NodeImpl } from "@ctrl/dom/internal";
-import type { Matcher, NormalizerFn, textMatcher } from "./matches.ts";
+import { normalizeText } from "../text-whitespace.ts";
+import { defaultNormalizer, type Matcher, type NormalizerFn, type textMatcher } from "./matches.ts";
+
+const MIN_INDEX_VALUES = 64;
+const MIN_EXACT_READS = 12;
+
+// Store buffer positions in query order. A unique value needs no array.
+type ExactIndex = Map<string, number | number[]>;
 
 // Each query records candidates during its normal walk. Only publish a
 // complete buffer. Switching to a live getter or throwing leaves it unready
@@ -10,6 +17,8 @@ export class QueryValues {
   private count = 0;
   private nodes: NodeImpl["node"][] = [];
   private strings: string[] = [];
+  private exactReads = 0;
+  private exactIndex: ExactIndex | null = null;
 
   constructor(version: number) {
     this.version = version;
@@ -24,6 +33,9 @@ export class QueryValues {
     this.version = version;
     this.state = "recording";
     this.count = 0;
+    // Refill in place, but never reuse positions or read history from an older DOM version.
+    this.exactReads = 0;
+    this.exactIndex = null;
     return true;
   }
 
@@ -46,18 +58,54 @@ export class QueryValues {
     this.state = "ready";
   }
 
-  collect(match: ReturnType<typeof textMatcher>, out: any[]): any[] {
+  collect(
+    match: ReturnType<typeof textMatcher>,
+    out: any[],
+    exactText: Matcher | null,
+    normalizer: NormalizerFn,
+  ): any[] {
     const { strings, nodes, count } = this;
     this.state = "used";
+    if (count >= MIN_INDEX_VALUES && typeof exactText === "string" && normalizer === defaultNormalizer) {
+      // Short bursts after an edit still scan; only sustained reads pay to normalize and hash.
+      const index = this.exactIndex ?? (++this.exactReads >= MIN_EXACT_READS ? this.buildExactIndex() : null);
+      if (index !== null) {
+        // Testing Library normalizes candidate values, not the search string.
+        const found = index.get(exactText);
+        if (typeof found === "number") out.push(nodes[found]);
+        else if (found !== undefined) {
+          for (let i = 0; i < found.length; i++) out.push(nodes[found[i]]);
+        }
+        return out;
+      }
+    }
+    // Keep raw values for fuzzy matching and non-default whitespace options.
     for (let i = 0; i < count; i++) {
       if (match(strings[i], nodes[i])) out.push(nodes[i]);
     }
     return out;
   }
+
+  private buildExactIndex(): ExactIndex {
+    const index: ExactIndex = new Map();
+    for (let i = 0; i < this.count; i++) {
+      const key = normalizeText(this.strings[i]);
+      // Empty search strings bypass the buffer, so they cannot hit this index.
+      if (key === "") continue;
+      const prior = index.get(key);
+      if (prior === undefined) index.set(key, i);
+      else if (typeof prior === "number") index.set(key, [prior, i]);
+      else prior.push(i);
+    }
+    this.exactIndex = index;
+    return index;
+  }
 }
 
-// A first lookup stores just the version. After an edit, reuse buffers
-// that actually answered a query. Removal drops the per-document map.
+// Each query kind has a per-document map keyed by container. The first lookup
+// stores only the version; a repeat at that version records the buffer. After
+// an edit, reuse buffers that answered a query. Subtree removal drops the map
+// so stale buffers cannot keep removed nodes alive.
 const newCache = () => new WeakMap<NodeImpl, number | QueryValues>();
 
 export function queryValues(root: NodeImpl, key: object, text: Matcher, normalizer?: NormalizerFn): QueryValues | null {

@@ -49,16 +49,18 @@ function queryAllByText(
   }: SelectorMatcherOptions = NO_OPTIONS,
 ): any[] {
   checkContainerType(container);
-  const match = textMatcher(exact, text, resolveNormalizer(trim, collapseWhitespace, normalizer));
+  const matchNormalizer = resolveNormalizer(trim, collapseWhitespace, normalizer);
+  const match = textMatcher(exact, text, matchNormalizer);
   const root = implOf(container);
   const includeRoot = typeof container.matches === "function" && container.matches(selector);
   if (selector === "*" && isScriptStyleIgnore(ignore)) {
     // Ours: one walk with the matcher run inline. Upstream collects the candidates first; the
     // results differ only if a matcher or normalizer edits the tree (docs/deviations.md).
     const out: any[] = [];
+    // The buffer contains only descendants. Match the container live and put it first.
     if (includeRoot && !isScriptOrStyle(root) && match(getNodeTextImpl(root), root.node)) out.push(root.node);
     const values = queryValues(root, queryAllByText, text, normalizer);
-    if (values?.ready) return values.collect(match, out);
+    if (values?.ready) return values.collect(match, out, exact ? text : null, matchNormalizer);
     for (let n = firstElementChild(root); n !== null; n = nextElementInTree(n, root)) {
       if (!isScriptOrStyle(n) && match(getNodeTextImpl(n, values), n.node)) out.push(n.node);
     }

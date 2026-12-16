@@ -29,12 +29,13 @@ function queryAllByLabelText(
 ): any[] {
   checkContainerType(container);
 
-  const match = textMatcher(exact, text, resolveNormalizer(trim, collapseWhitespace, normalizer));
+  const matchNormalizer = resolveNormalizer(trim, collapseWhitespace, normalizer);
+  const match = textMatcher(exact, text, matchNormalizer);
   const root = implOf(container);
   const values = selector === "*" ? queryValues(root, queryAllByLabelText, text, normalizer) : null;
   const labelledElements: any[] = [];
   if (values?.ready) {
-    values.collect(match, labelledElements);
+    values.collect(match, labelledElements, exact ? text : null, matchNormalizer);
   } else {
     const ctx = new LabelContext(root, true);
     const matchOnce = selector === "*" && !normalizer && (typeof text === "string" || typeof text === "number");

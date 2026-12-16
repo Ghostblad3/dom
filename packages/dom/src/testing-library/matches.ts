@@ -83,7 +83,7 @@ export function getDefaultNormalizer({
   return (text) => normalizeText(text, trim);
 }
 
-const defaultNormalizer = getDefaultNormalizer();
+export const defaultNormalizer = getDefaultNormalizer();
 
 function hasRegExpWhitespace(s: string): boolean {
   for (let i = 0; i < s.length; i++) if (isRegExpWhitespace(s.charCodeAt(i))) return true;

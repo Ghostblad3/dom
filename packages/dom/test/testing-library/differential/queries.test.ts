@@ -561,6 +561,147 @@ describe("other queries", () => {
   ]);
 });
 
+describe("repeated exact queries", () => {
+  // Keep enough candidates per query kind to exercise the index, not just the buffer scan.
+  const rows = Array.from(
+    { length: 70 },
+    (_, i) => `<p data-testid="row-${i}">Row ${i}</p><input aria-label="Field ${i}">`,
+  ).join("");
+
+  differential([
+    {
+      name: "preserves normalized duplicates, fresh results and non-default matching after warming the index",
+      html: `<p id="a" data-testid="  Row\t\u00a0match  ">  Row\t\u00a0match  </p>${rows}<p id="b" data-testid="Row match">Row match</p>`,
+      run: (l, c) => {
+        const out = [];
+        for (const query of [l.queryAllByText, l.queryAllByTestId]) {
+          for (let i = 0; i < 20; i++) query(c, "Row match");
+          // A caller can mutate its result without changing later results or their order.
+          query(c, "Row match").reverse().pop();
+          out.push(
+            query(c, "Row match"),
+            query(c, " Row match "),
+            query(c, "Row match", { collapseWhitespace: false }),
+            query(c, "row match", { exact: false }),
+            query(c, "  Row\t\u00a0match  ", { normalizer: (s) => s }),
+          );
+        }
+        return out;
+      },
+    },
+    {
+      name: "rebuilds indexed labels after edits and keeps native labels before aria-label",
+      html: `<input id="aria" aria-label="Shared"><label for="native">Shared</label>
+        <input id="native" aria-label="Shared">${rows}`,
+      run: (l, c) => {
+        const query = () => l.queryAllByLabelText(c, "Shared").map((el) => el.id);
+        for (let i = 0; i < 20; i++) query();
+        const before = query();
+        c.querySelector("label").firstChild.data = "Renamed";
+        const edited = query();
+        for (let i = 0; i < 20; i++) query();
+        const rebuilt = query();
+        c.querySelector("#aria").remove();
+        return [before, edited, rebuilt, query()];
+      },
+    },
+    {
+      name: "invalidates an indexed attribute query on Attr.value writes and removals",
+      html: rows,
+      run: (l, c) => {
+        const query = () => l.queryAllByTestId(c, "row-1");
+        for (let i = 0; i < 20; i++) query();
+        const before = query().map((el) => el.textContent);
+        const first = c.querySelector('[data-testid="row-0"]');
+        // A live Attr write must invalidate the same cache as setAttribute.
+        first.getAttributeNode("data-testid").value = "  row-1  ";
+        const edited = query().map((el) => el.textContent);
+        for (let i = 0; i < 20; i++) query();
+        const rebuilt = query().map((el) => el.textContent);
+        first.removeAttribute("data-testid");
+        return [before, edited, rebuilt, query().map((el) => el.textContent)];
+      },
+    },
+    {
+      name: "matches stock after repeated index rebuilds across nested roots and seeded DOM edits",
+      html: (() => {
+        const values = ["Repeat", " \uFEFFRepeat\u2028", "one\t\u00A0two", "İ", "__proto__", "constructor", "\u202F"];
+        const items = (group: string) =>
+          Array.from(
+            { length: 76 },
+            (_, i) => `<p id="${group}-${i}">${values[i % values.length]}<b id="${group}-b-${i}">Nested</b></p>`,
+          ).join("");
+        return `Repeat<section id="left">Repeat<script id="ignored">Repeat</script>${items("left")}</section>
+          <section id="right">Repeat${items("right")}</section>`;
+      })(),
+      run: (l, c) => {
+        const left = c.querySelector("#left");
+        const right = c.querySelector("#right");
+        const names = ["Repeat", "one two", "İ", "__proto__", "constructor", "New name"];
+        const ids = (elements: HTMLElement[]) => elements.map((el) => el.id);
+        const snapshots = [];
+        let seed = 7;
+        // Check cold, rebuilding and indexed reads at each version, in both the outer and scoped roots.
+        for (let step = 0; step < 16; step++) {
+          const scope = step % 2 === 0 ? left : right;
+          const target =
+            scope.querySelectorAll("p")[((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 16) % 70];
+          switch (step % 4) {
+            case 0:
+              target.firstChild.data = " \u202FNew\tname ";
+              break;
+            case 1:
+              target.firstChild.splitText(1);
+              scope.prepend(target);
+              break;
+            case 2:
+              (scope === left ? right : left).append(target);
+              break;
+            case 3:
+              target.insertAdjacentHTML("afterend", `<p id="replacement-${step}">Repeat</p>`);
+              target.remove();
+              break;
+          }
+          for (const root of [c, scope]) {
+            const exactReads = Array.from({ length: 16 }, (_, i) =>
+              ids(l.queryAllByText(root, names[i % names.length])),
+            );
+            snapshots.push({
+              step,
+              root: root.id,
+              exactReads,
+              ignore: ids(l.queryAllByText(root, "Repeat", { ignore: false })),
+              selector: ids(l.queryAllByText(root, "Repeat", { selector: "p" })),
+              fuzzy: ids(l.queryAllByText(root, "REPEAT", { exact: false })),
+              regex: ids(l.queryAllByText(root, /^(one two|New name)$/)),
+              empty: ids(l.queryAllByText(root, "", { selector: "p" })),
+            });
+          }
+        }
+        return snapshots;
+      },
+    },
+    {
+      name: "does not index a live submit value introduced after warming the text index",
+      html: rows,
+      run: (l, c) => {
+        for (let i = 0; i < 20; i++) l.queryAllByText(c, "Row 0");
+        const input = c.ownerDocument.createElement("input");
+        input.type = "submit";
+        input.id = "submit";
+        let value = "Before";
+        Object.defineProperty(input, "value", { get: () => value });
+        c.append(input);
+        for (let i = 0; i < 20; i++) l.queryAllByText(c, "Before");
+        const before = l.queryAllByText(c, "Before").map((el) => el.id);
+        // The getter changes without any tree or attribute mutation to invalidate a cache.
+        value = "After";
+        return [before, l.queryAllByText(c, "Before"), l.queryAllByText(c, "After").map((el) => el.id)];
+      },
+    },
+  ]);
+});
+
 describe("suggestions — https://github.com/testing-library/dom-testing-library/blob/main/src/suggestions.js", () => {
   differential([
     { name: "getSuggestedQuery button", html: FORM, run: (l, c) => l.getSuggestedQuery(c.querySelector("button")) },
