@@ -1,5 +1,5 @@
 /**
- * Proxy-free collections: NodeList, HTMLCollection, DOMTokenList, DOMStringMap, NamedNodeMap.
+ * DOM collections: NodeList, HTMLCollection, DOMTokenList, DOMStringMap, NamedNodeMap.
  *
  * Spec:
  *   - NodeList — https://dom.spec.whatwg.org/#interface-nodelist
@@ -11,7 +11,7 @@
  *   - indexed iterable interfaces — https://webidl.spec.whatwg.org/#es-iterable
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { NodeList, HTMLCollection, type Document, type HTMLInputElement } from "@ctrl/dom";
+import { NodeList, HTMLCollection, type Document, type HTMLFormElement, type HTMLInputElement } from "@ctrl/dom";
 import { createTestWindow } from "../create-test-window.ts";
 import { $mode } from "../../src/keys.ts";
 
@@ -371,6 +371,59 @@ describe("HTMLCollection — https://dom.spec.whatwg.org/#interface-htmlcollecti
     while (Object.hasOwn(HTMLCollection.prototype, i)) i++;
     return i;
   }
+
+  test("plain collections inherit directly from HTMLCollection.prototype and Object.prototype", () => {
+    const items = document.getElementsByTagName("i");
+    expect(Object.getPrototypeOf(items)).toBe(HTMLCollection.prototype);
+    expect(Object.getPrototypeOf(HTMLCollection.prototype)).toBe(Object.prototype);
+  });
+
+  test("moving the same descendants repeatedly does not grow the getter table", () => {
+    const root = document.createElement("div");
+    root.innerHTML = "<section><i></i></section><section><i></i></section>";
+    const items = root.getElementsByTagName("i");
+    const count = firstUncoveredIndex();
+    for (let i = 0; i < count; i++) root.append(root.firstChild!);
+    expect(firstUncoveredIndex()).toBe(count);
+    expect(items[0]).toBe(root.firstChild!.firstChild);
+  });
+
+  test("form.elements handles new indices for controls outside the form before length is read", () => {
+    document.body!.innerHTML = '<form id="login"></form>';
+    const controls = (document.forms[0] as HTMLFormElement).elements;
+    const index = firstUncoveredIndex();
+    const fields = document.body!.appendChild(document.createElement("section"));
+    fields.innerHTML = '<input form="login">'.repeat(index + 1);
+    expect(controls[index]).toBe(fields.lastElementChild);
+    expect(controls[index + 1]).toBeUndefined();
+  });
+
+  test("a descendant index can be the first read after adoption and nested fragment insertion", () => {
+    const root = document.createElement("div");
+    const items = root.getElementsByTagName("i");
+    const other = document.implementation.createHTMLDocument();
+    other.adoptNode(root);
+    const index = firstUncoveredIndex();
+    root.innerHTML = `text<section>${"<i></i>".repeat(index + 1)}</section>`;
+    const last = root.firstElementChild!.lastElementChild!;
+    expect(items[index]).toBe(last);
+    last.remove();
+    expect(items[index]).toBeUndefined();
+  });
+
+  test("a held class collection gains an index on an attribute change", () => {
+    const root = document.createElement("div");
+    const index = firstUncoveredIndex();
+    root.innerHTML = '<i class="x"></i>'.repeat(index) + "<b></b>";
+    const items = root.getElementsByClassName("x");
+    expect(items[index]).toBeUndefined();
+    expect(Reflect.set(items, index, root)).toBe(false);
+    const last = root.lastElementChild!;
+    last.className = "x";
+    expect(items[index]).toBe(last);
+    expect(Object.hasOwn(items, index)).toBe(false);
+    expect(items[4294967294]).toBeUndefined();
+  });
 
   test("children[i] works on first access and repeated reads don't compact a partially drained list", () => {
     const root = document.createElement("div");

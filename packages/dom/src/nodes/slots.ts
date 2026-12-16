@@ -83,7 +83,10 @@ export function findSlot(slottable: NodeImpl, open: boolean): NodeImpl | null {
     const slot = manualSlotOf.get(slottable)?.slot.deref();
     return slot !== undefined && treeRoot(slot) === root ? slot : null;
   }
-  const name = slottableName(slottable);
+  return firstSlotNamed(root, slottableName(slottable));
+}
+
+function firstSlotNamed(root: NodeImpl, name: string): NodeImpl | null {
   for (let n = root.first; n !== null; n = nextInTree(n, root)) {
     if (isSlot(n) && slotName(n) === name) return n;
   }
@@ -107,33 +110,22 @@ export function findSlottables(slot: NodeImpl): NodeImpl[] {
     }
     return result;
   }
-  // Find a slot for each slottable child, from one walk of the shadow tree instead of one per child.
-  let firstByName: Map<string, NodeImpl> | null = null;
-  for (let c = host.first; c !== null; c = c.next) {
-    if (!isSlottable(c)) continue;
-    firstByName ??= firstSlotsByName(shadow[$impl]);
-    if (firstByName.get(slottableName(c)) === slot) result.push(c);
+  const name = slotName(slot);
+  // Only the first slot of this name can receive children. Check once before scanning the host.
+  if (host.first === null || firstSlotNamed(root, name) !== slot) return result;
+  for (let c: NodeImpl | null = host.first; c !== null; c = c.next) {
+    if (isSlottable(c) && slottableName(c) === name) result.push(c);
   }
   return result;
-}
-
-/** The first slot in tree order of each name in a shadow tree (what find a slot returns). */
-function firstSlotsByName(root: NodeImpl): Map<string, NodeImpl> {
-  const map = new Map<string, NodeImpl>();
-  for (let n = root.first; n !== null; n = nextInTree(n, root)) {
-    if (!isSlot(n)) continue;
-    const name = slotName(n);
-    if (!map.has(name)) map.set(name, n);
-  }
-  return map;
 }
 
 /** https://dom.spec.whatwg.org/#find-flattened-slotables */
 export function findFlattenedSlottables(slot: NodeImpl): NodeImpl[] {
   const result: NodeImpl[] = [];
   if ((treeRoot(slot).flags & F_SHADOW_ROOT) === 0) return result;
-  let slottables = findSlottables(slot);
-  if (slottables.length === 0) {
+  // Mutations already maintain the assigned list. Only fallback content needs a fresh walk.
+  let slottables = assignedNodesOf.get(slot);
+  if (slottables === undefined) {
     slottables = [];
     for (let c = slot.first; c !== null; c = c.next) if (isSlottable(c)) slottables.push(c);
   }
@@ -148,25 +140,15 @@ export function findFlattenedSlottables(slot: NodeImpl): NodeImpl[] {
 }
 
 /** https://dom.spec.whatwg.org/#assign-slotables */
-export function assignSlottables(slot: NodeImpl): void {
-  const slottables = findSlottables(slot);
+export function assignSlottables(slot: NodeImpl, slottables = findSlottables(slot)): void {
   const old = assignedNodesOf.get(slot) ?? EMPTY;
-  let identical = old.length === slottables.length;
-  if (identical) {
-    for (let i = 0; i < old.length; i++) {
-      if (old[i] !== slottables[i]) {
-        identical = false;
-        break;
-      }
-    }
-  }
-  if (!identical) {
-    signalSlotChange(slot);
-    // Nodes that are no longer assigned here lose their assigned slot.
-    if (old.length !== 0) {
-      const kept = new Set(slottables);
-      for (const n of old) if (assignedSlotOf.get(n) === slot && !kept.has(n)) assignedSlotOf.delete(n);
-    }
+  if (old.length === slottables.length && old.every((node, i) => node === slottables[i])) return;
+
+  signalSlotChange(slot);
+  // An earlier slot in tree order may have already claimed a moved child.
+  if (old.length !== 0) {
+    const kept = new Set(slottables);
+    for (const node of old) if (assignedSlotOf.get(node) === slot && !kept.has(node)) assignedSlotOf.delete(node);
   }
   if (slottables.length === 0) assignedNodesOf.delete(slot);
   else assignedNodesOf.set(slot, slottables);
@@ -175,7 +157,36 @@ export function assignSlottables(slot: NodeImpl): void {
 
 /** https://dom.spec.whatwg.org/#assign-slotables-for-a-tree */
 export function assignSlottablesForTree(root: NodeImpl): void {
-  for (let n: NodeImpl | null = root; n !== null; n = nextInTree(n, root)) if (isSlot(n)) assignSlottables(n);
+  const host = (root.flags & F_SHADOW_ROOT) !== 0 ? root.fragmentHost! : null;
+  if (host?.first == null || (root.node as ShadowRoot).slotAssignment === "manual") {
+    // Manual assignments use each slot's own ordered list. Empty hosts and detached
+    // subtrees can still have old assignments to clear.
+    for (let n: NodeImpl | null = root; n !== null; n = nextInTree(n, root)) if (isSlot(n)) assignSlottables(n);
+    return;
+  }
+  // Only the first slot of each name receives children. Keep duplicates in tree
+  // order too, so they lose any old assignment and signal in the right order.
+  type Assignment = { slot: NodeImpl; nodes: NodeImpl[] | undefined };
+  const slots: Assignment[] = [];
+  for (let n = root.first; n !== null; n = nextInTree(n, root)) {
+    if (isSlot(n)) slots.push({ slot: n, nodes: undefined });
+  }
+  if (slots.length === 0) return;
+  if (slots.length === 1) return assignSlottables(slots[0].slot);
+
+  const firstByName = new Map<string, Assignment>();
+  for (const entry of slots) {
+    const name = slotName(entry.slot);
+    if (!firstByName.has(name)) firstByName.set(name, entry);
+  }
+  for (let c: NodeImpl | null = host.first; c !== null; c = c.next) {
+    if (!isSlottable(c)) continue;
+    const entry = firstByName.get(slottableName(c));
+    if (entry === undefined) continue;
+    if (entry.nodes === undefined) entry.nodes = [c];
+    else entry.nodes.push(c);
+  }
+  for (const { slot, nodes } of slots) assignSlottables(slot, nodes ?? EMPTY);
 }
 
 /** https://dom.spec.whatwg.org/#assign-a-slot */

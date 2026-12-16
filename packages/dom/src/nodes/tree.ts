@@ -42,6 +42,7 @@ import { activeObservers, addTransientObservers, queueTreeMutationRecord } from 
 import {
   childElementInserted,
   childElementRemoved,
+  descendantsInserted,
   dropChildElements,
   ensureCollectionIndexGetters,
 } from "../collections/HTMLCollection.ts";
@@ -60,6 +61,7 @@ import {
   $childNodes,
   $css,
   $derived,
+  $descendantCollections,
   $disabledFieldsetSeen,
   $tableCollapseTagSeen,
   $externalFormNames,
@@ -255,6 +257,7 @@ function link(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null): void {
     else NodeList._syncAfter(list, node.prev);
   }
   if ((parent.flags & F_CHILD_ELEMENTS) !== 0) childElementInserted(parent, node, child);
+  if (parent.doc[$descendantCollections]) descendantsInserted(parent, node);
 }
 
 function unlink(node: NodeImpl): void {
@@ -422,6 +425,7 @@ function spliceFragment(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null
       parent.childCount += count;
       if ((parent.flags & F_CHILD_ELEMENTS) !== 0) ensureCollectionIndexGetters(parent.childCount);
       for (let c: NodeImpl | null = first; c !== null; c = c.next) c.parent = parent;
+      if (doc[$descendantCollections]) descendantsInserted(parent, first, last);
     } else {
       // Connected parent: link and connect each child in order so hooks (e.g. <details name>)
       // never observe later fragment siblings before their turn, while sharing one try/finally.
@@ -437,6 +441,7 @@ function spliceFragment(node: NodeImpl, parent: NodeImpl, child: NodeImpl | null
           else prevLast.next = c;
           parent.last = c;
           parent.childCount++;
+          if (doc[$descendantCollections]) descendantsInserted(parent, c);
           if ((parent.flags & F_CHILD_ELEMENTS) !== 0) childElementInserted(parent, c, null);
           if (c.first === null && (c.flags & (F_CONNECT_HOOK | F_HAS_SHADOW)) === 0) {
             markConnected(c, doc);
@@ -783,6 +788,7 @@ export function adopt(node: NodeImpl, doc: Document): void {
     // Sticky per-document gates follow the nodes (one way): an observer registration, a shadow
     // root or a custom element in the subtree keeps working in its new document.
     if (oldDoc[$observed]) doc[$observed] = true;
+    if (oldDoc[$descendantCollections]) doc[$descendantCollections] = true;
     if (oldDoc[$shadowSeen]) doc[$shadowSeen] = true;
     if (oldDoc[$customSeen]) doc[$customSeen] = true;
     // Per-node caches (style, roles, names, hidden bits) are stamped with the node document's
@@ -918,6 +924,7 @@ export function appendDetached(node: NodeImpl, parent: NodeImpl): void {
   // (an upgrade flushed by cloning a <template> earlier in the subtree): keep that list current.
   if ((parent.flags & F_CHILD_LIST) !== 0) NodeList._appended(parent.node[$childNodes]!, node.node);
   if ((parent.flags & F_CHILD_ELEMENTS) !== 0) childElementInserted(parent, node, null);
+  if (parent.doc[$customSeen] && parent.doc[$descendantCollections]) descendantsInserted(parent, node);
 }
 
 /** Link `node` (detached, same document) into `parent` before `child` with no bookkeeping. Range/clone helpers only. */

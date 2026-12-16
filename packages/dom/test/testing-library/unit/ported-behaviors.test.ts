@@ -8,7 +8,9 @@
  * Query suggestions — https://testing-library.com/docs/dom-testing-library/api-configuration/#throwsuggestions-experimental
  */
 import { describe, expect, test } from "vitest";
+import { nodeCache } from "@ctrl/dom/internal";
 import { isInaccessible } from "@ctrl/dom/testing-library";
+import { implOf } from "../../../src/testing-library/helpers.ts";
 import {
   buildQueries,
   configure,
@@ -48,6 +50,25 @@ describe("prettyDOM truncation — https://github.com/testing-library/dom-testin
 });
 
 describe("ByRole API — https://testing-library.com/docs/queries/byrole/#api", () => {
+  test("icon button queries populate the name cache and follow stylesheet edits", () => {
+    const root = document.createElement("section");
+    root.innerHTML = '<style></style><button title="Fallback"><svg><path></path></svg><span>Edit</span></button>';
+    document.body.append(root);
+    try {
+      const button = root.querySelector("button")!;
+      const sheet = root.querySelector("style")!.sheet!;
+      const { getByRole } = within(root);
+      expect(getByRole("button", { name: "Edit" })).toBe(button);
+      expect(nodeCache(implOf(button)).name).toBe("Edit");
+      sheet.insertRule("button span { display: none }", 0);
+      expect(getByRole("button", { name: "Fallback" })).toBe(button);
+      sheet.deleteRule(0);
+      expect(getByRole("button", { name: /Edit/ })).toBe(button);
+    } finally {
+      root.remove();
+    }
+  });
+
   test("checked reads a custom control's live properties before its ARIA attribute", () => {
     const container = document.createElement("div");
     const checkbox = Object.assign(document.createElement("custom-checkbox"), { checked: true, indeterminate: false });
@@ -103,6 +124,38 @@ test("repeated queries use current text, test IDs, tree order and normalization"
   first.remove();
   expect(q.queryByText("B")).toBeNull();
   expect(q.queryByTestId("B")).toBeNull();
+});
+
+test("filtered text queries keep the root and detached matches in order", () => {
+  const root = document.createElement("section");
+  root.innerHTML = "Root<button>First</button><script>Ignored</script><button>Last</button>";
+  const [first, script, last] = root.children;
+  const result = within(root).queryAllByText(
+    (text: string) => {
+      if (text === "Root") last.remove();
+      return true;
+    },
+    { selector: "section, button, script" },
+  );
+  expect(result).toEqual([root, first, last]);
+  expect(within(root).queryAllByText("Ignored", { selector: "script", ignore: false })).toEqual([script]);
+});
+
+test("custom ignore selectors run before text matchers can change later candidates", () => {
+  const root = document.createElement("section");
+  root.innerHTML = "<button>First</button><button hidden>Ignored</button><button>Last</button>";
+  const [first, ignored, last] = root.children;
+  const result = within(root).queryAllByText(
+    (text: string) => {
+      if (text === "First") {
+        ignored.removeAttribute("hidden");
+        last.setAttribute("hidden", "");
+      }
+      return true;
+    },
+    { selector: "button", ignore: "[hidden]" },
+  );
+  expect(result).toEqual([first, last]);
 });
 
 test("query buffers keep duplicate matches in order and drop stale values when refilled", () => {

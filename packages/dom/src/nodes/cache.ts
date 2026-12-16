@@ -18,6 +18,9 @@ export const Q_CHAIN_HIDDEN = 1 << 3;
  * beyond what the DOM tree already holds.
  */
 export class NodeCache {
+  /** Upper bound on the size of exposed descendant collections, or -1 before first use. */
+  declare descendantBound: number;
+
   // --- @ctrl/dom/aria ---
   /** `Document._version` at which `role` was computed. */
   declare roleVersion: number;
@@ -42,6 +45,7 @@ export class NodeCache {
   declare name: string | null;
 
   constructor() {
+    this.descendantBound = -1;
     this.roleVersion = -1;
     this.role = "";
     this.styleVersion = -1;

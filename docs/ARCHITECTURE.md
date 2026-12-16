@@ -110,7 +110,7 @@ serialization) operate on `NodeImpl`.
 | `attrs` | `AttrRecord[]` in attribute order, or `null` |
 | `idOrData` | Elements mirror their `id` for the ID index and selectors. Other nodes use `data` for character data, detached attribute values or a doctype's public ID. The inapplicable getter returns `""`. |
 | `classes` | Cached split class tokens (`null` when invalidated) |
-| `cache` | Per-node `NodeCache` (`nodes/cache.ts`) for ARIA/CSS, or `null` |
+| `cache` | Per-node `NodeCache` (`nodes/cache.ts`) for ARIA, CSS and live collections, or `null` |
 
 Invariants: never add fields outside the constructor, never change a field's value type, and put
 cold type-specific state on the wrapper (e.g. form control state on `HTMLInputElement`).
@@ -136,6 +136,11 @@ Per-node allocation rules:
   iterator reads use the offset without moving elements. The array compacts after half is
   consumed or when a contiguous internal snapshot is needed. A removed element must be
   released even if the collection is never read again.
+- **Live descendant collections:** the first collection on a root counts its descendant
+  elements to cover every possible match with prototype index getters. Insertions raise
+  that bound on collection roots along the ancestor chain. Removals need no update.
+  When the bound exceeds the getter table, recount before growing it. Named collections
+  use their existing proxy for uncovered indices, including controls outside a form.
 - **Exact-size small lists:** fragment child lists and the first six attributes use exact-size
   arrays (`new Array(n)`). For larger attribute lists, each copy reserves one additional slot
   until the list reaches 16 entries and switches to `push`. Removing an attribute compacts the
@@ -271,6 +276,12 @@ repeated reads. The index maps normalized strings to buffer positions, preservin
 query order (including native labels before `aria-label`). Fuzzy and non-default
 normalization still scan raw strings. An edit discards the index before refilling
 a previously used buffer. Custom matchers and normalizers walk the live tree.
+
+Role queries can check a single text node before testing visibility. For buttons
+with icons, the accessible-name algorithm checks its cache before walking the
+subtree. On a miss, it can combine text nodes and plain visible spans alongside
+decorative SVGs and comments. Non-inline elements separate adjacent text, even
+when the element is a silent icon. Associated labels and richer content use the full algorithm.
 
 ## Spec deviations
 
