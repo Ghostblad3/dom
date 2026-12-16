@@ -271,9 +271,13 @@ The next walk fills the buffer and publishes its values only after it finishes.
 Combined labels, `aria-labelledby` and button-like input values stay live because
 they can combine strings or read user getters.
 
-Exact and fuzzy queries scan the same raw strings in query order, including native
-labels before `aria-label`. A buffer is refilled after an edit only if it answered
-a query before the edit. Custom matchers and normalizers walk the live tree.
+Exact string queries with default normalization lazily index large buffers after
+repeated reads. The index maps normalized strings to buffer positions, preserving
+query order (including native labels before `aria-label`). A refill compares
+the new strings with the prior buffer and updates up to four changed positions.
+More changes or a different length discard the index. Frequent exact reads
+can justify rebuilding it on the next lookup. Fuzzy and non-default normalization
+still scan raw strings. Custom matchers and normalizers walk the live tree.
 
 Role queries can check a single text node before testing visibility. For buttons
 with icons, the accessible-name algorithm checks its cache before walking the
