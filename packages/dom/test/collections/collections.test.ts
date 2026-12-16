@@ -163,6 +163,21 @@ describe("NodeList — https://dom.spec.whatwg.org/#interface-nodelist", () => {
     expect(body.childNodes[1]).toBe(fields[0]);
   });
 
+  test("static and live NodeLists preserve tree order across the presizing boundary", () => {
+    const root = document.createElement("div");
+    const live = root.childNodes;
+    for (const count of [1024, 1025, 3]) {
+      root.innerHTML = "<i></i>".repeat(count);
+      const matches = root.querySelectorAll("i");
+      expect(live.length).toBe(count);
+      expect(matches.length).toBe(count);
+      expect(live[count]).toBeUndefined();
+      expect(live[0]).toBe(root.firstChild);
+      expect(matches[count - 1]).toBe(root.lastChild);
+      expect(Array.from(matches).every((node, i) => node === live[i])).toBe(true);
+    }
+  });
+
   test("querySelectorAll returns a static NodeList", () => {
     document.body!.innerHTML = "<p></p><p></p>";
     const list = document.querySelectorAll("p");

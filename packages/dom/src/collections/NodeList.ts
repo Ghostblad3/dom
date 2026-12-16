@@ -44,6 +44,10 @@ import { ensureIndexGetters, indexGetterTable, type IndexGetterTable } from "./i
 import { CollectionIterator, defineCollectionIterator, iterableTarget } from "./iterator.ts";
 import { $items, $version } from "../keys.ts";
 
+// On Node 26, writing index 1024 or higher first puts a fresh list in V8 dictionary mode.
+// Smaller lists can allocate their indexed storage in one write by starting at the end.
+const MAX_PRESIZE_LENGTH = 1024;
+
 /** Index getter tables of lazy NodeList subclasses, by prototype. */
 const lazyTables = new WeakMap<object, IndexGetterTable>();
 
@@ -88,7 +92,11 @@ export class NodeList {
   static _static(items: readonly Node[]): NodeList {
     const list = new NodeList(null);
     const n = items.length;
-    for (let i = n - 1; i >= 0; i--) (list as unknown as Node[])[i] = items[i];
+    if (n <= MAX_PRESIZE_LENGTH) {
+      for (let i = n - 1; i >= 0; i--) list[i] = items[i];
+    } else {
+      for (let i = 0; i < n; i++) list[i] = items[i];
+    }
     list.#length = n;
     return list;
   }
@@ -102,8 +110,11 @@ export class NodeList {
   static _staticFromImpls(items: readonly NodeImpl[]): NodeList {
     const list = new NodeList(null);
     const n = items.length;
-    // Writing the last index first sizes the elements store once instead of growing it per item.
-    for (let i = n - 1; i >= 0; i--) (list as unknown as Node[])[i] = items[i].node;
+    if (n <= MAX_PRESIZE_LENGTH) {
+      for (let i = n - 1; i >= 0; i--) list[i] = items[i].node;
+    } else {
+      for (let i = 0; i < n; i++) list[i] = items[i].node;
+    }
     list.#length = n;
     return list;
   }
@@ -117,15 +128,17 @@ export class NodeList {
   }
 
   #rebuild(): void {
-    const self = this as unknown as Node[];
     const parent = this.#parent!;
-    // Touch the last index first so the elements store is sized once.
-    if (parent.childCount > 1) self[parent.childCount - 1] = parent.last!.node;
-    let i = 0;
-    for (let c = parent.first; c !== null; c = c.next) self[i++] = c.node;
-    const old = this.#length;
-    for (let j = i; j < old; j++) delete self[j];
-    this.#length = i;
+    const n = parent.childCount;
+    if (n <= MAX_PRESIZE_LENGTH) {
+      let i = n;
+      for (let c = parent.last; c !== null; c = c.prev) this[--i] = c.node;
+    } else {
+      let i = 0;
+      for (let c = parent.first; c !== null; c = c.next) this[i++] = c.node;
+    }
+    for (let j = n; j < this.#length; j++) delete this[j];
+    this.#length = n;
   }
 
   /** @internal Called by tree.ts after `node` was linked as the LAST child of a flagged parent. */

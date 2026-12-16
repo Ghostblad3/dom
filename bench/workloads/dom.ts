@@ -547,6 +547,30 @@ export const domWorkloads: Workload[] = [
     },
   },
   {
+    id: "dom/selector-large",
+    title: "Collect 2,000 warm selector matches into an array",
+    kind: "dom",
+    iterations: 100,
+    warmup: 20,
+    setup({ document }) {
+      const container = document.createElement("main");
+      container.innerHTML = "<i></i>".repeat(2000);
+      document.body.append(container);
+      return {
+        run() {
+          return Array.from(container.querySelectorAll("*"));
+        },
+        verify(matches: unknown[]) {
+          eq(matches.length, 2000, "match count");
+          check(matches[0] === container.firstChild && matches.at(-1) === container.lastChild, "tree order");
+        },
+        close() {
+          container.remove();
+        },
+      };
+    },
+  },
+  {
     id: "dom/mutation-query",
     title: "Attribute mutation + selector queries, 250 rows",
     kind: "dom",
