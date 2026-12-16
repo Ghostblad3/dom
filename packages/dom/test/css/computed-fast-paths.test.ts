@@ -147,6 +147,10 @@ describe("answers without a style record equal the full cascade's — https://dr
     "a string that looks like a declaration": ".hide { content: 'a;display:none'; display: flex }",
     "custom properties": ":root { --x: 1px } .p { --x: 2px } .hide { width: var(--x) }",
     "more display: none rules than are listed": `${Array.from({ length: 40 }, (_, i) => `.n${i} { display: none }`).join("")} .hide { display: none }`,
+    // Enough rules with ancestor parts in one bucket that the shortcuts run the ancestor filter.
+    "many rules behind ancestor selectors": `${Array.from({ length: 20 }, (_, i) => `.other-${i} span, #other-${i} > a { display: none; visibility: hidden; pointer-events: none; opacity: 0 }`).join("")}
+      .p > .hide { visibility: hidden } div.p span b { pointer-events: none } #parent .hide { opacity: 0.5 }
+      .p span { display: block } body div:not(.q) > a { display: none } .p .p span { display: none }`,
   };
 
   // Elements whose UA styles, attributes or ancestors the shortcuts special-case.
@@ -507,5 +511,29 @@ describe("answers without a style record equal the full cascade's — https://dr
     upper.style.setProperty("--d", "block");
     expect(isDisplayNone(upper[$impl])).toBe(false);
     expect(doc.getElementById("ub").checkVisibility()).toBe(true);
+  });
+
+  test.each(["flex", "none"])("a nested style read preserves the outer ancestor filter for display: %s", (display) => {
+    const win = createWindow();
+    onTestFinished(() => win.close());
+    const doc = win.document;
+    doc.head!.innerHTML = `<style>
+      .outer video:paused { display: none }
+      .outer video { display: ${display} }
+      .other video, .missing video { display: none }
+      .inner span { display: grid }
+      .other span, .missing span { display: none }
+    </style>`;
+    doc.body!.innerHTML = '<section class="outer"><video></video></section><aside class="inner"><span></span></aside>';
+    const video = doc.querySelector("video")!;
+    const span = doc.querySelector("span")!;
+    Object.defineProperty(video, "paused", {
+      get() {
+        expect(win.getComputedStyle(span).display).toBe("grid");
+        return false;
+      },
+    });
+    if (display === "none") expect(isDisplayNone(video[$impl])).toBe(true);
+    else expect(computedDisplay(video[$impl])).toBe("flex");
   });
 });

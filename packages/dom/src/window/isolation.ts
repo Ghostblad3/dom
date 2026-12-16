@@ -12,7 +12,7 @@
 
 import { constants as vmConstants, createContext, runInContext } from "node:vm";
 import { isArrayIndex } from "../collections/indexed.ts";
-import { sharedAccessor, unsharedDefineProperty } from "./shared-accessors.ts";
+import { defineSharedAccessor, unsharedDefineProperty } from "./shared-accessors.ts";
 import { windowInterfaces, Window } from "./Window.ts";
 import { defineHidden } from "../webidl-runtime.ts";
 
@@ -129,7 +129,8 @@ export function guardInterfaceDefinitions(realm: RealmGlobal): void {
   // calls on every element. Turning the guard off changed neither wall time nor CPU time.
   const wrappers = {
     defineProperty<T>(o: T, key: PropertyKey, desc: PropertyDescriptor & ThisType<unknown>): T {
-      return defineProperty(o, key, set.has(o as object) ? configurableDescriptor(desc) : sharedAccessor(o, key, desc));
+      if (set.has(o as object)) return defineProperty(o, key, configurableDescriptor(desc));
+      return defineSharedAccessor(defineProperty, o, key, desc);
     },
     defineProperties<T>(o: T, props: Descriptors & ThisType<unknown>): T {
       if (!set.has(o as object) || props === null || typeof props !== "object") return defineProperties(o, props);

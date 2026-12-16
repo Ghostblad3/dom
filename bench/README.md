@@ -1206,7 +1206,7 @@ sets `selected` on every option when rerendering a 1,000-option select.
 **React's development build and Bun** (2026-12-15, Bun 1.4.5, React 19.3.1).
 
 Bun keeps its native `Object.defineProperty` during `installGlobals`. The V8 optimization
-below adds a wrapper call and a WeakMap lookup for keyed props. In a focused test mounting
+below adds a wrapper call and a private field for keyed props. In a focused test mounting
 150 keyed inputs 600 times, keeping React's own accessors reduced median time from 138 to
 123 ms on stable and from 124 to 110 ms on canary 398997924.
 
@@ -1239,8 +1239,8 @@ react-dom and 53,000 in our DOM and user-event.
   `dangerouslySetInnerHTML`, `contentEditable`, `hasOwnProperty`) misses. Their maps evict
   others from the stub cache, including `event.type`, `init.bubbles` and `target.dispatchEvent`.
   `installGlobals` wraps realm `Object.defineProperty` (window/shared-accessors.ts) to share
-  one getter before the first keyed element takes the transition. A WeakMap keyed by props
-  supplies React's getter for the same warning. Remaining misses: 11,018, all at startup.
+  one getter before the first keyed element takes the transition. A private field on each props
+  object supplies React's getter for the same warning. Remaining misses: 11,018, all at startup.
   Plain Node creation + six reads: keyed 1,044 ns, unkeyed 508 ns, shared getter 760 ns.
   Vitest, 40 `fireEvent.change` on a keyed 60-field form: 21.7 → 19.4 ms.
 - **Value tracker** (see “What React does to our objects”). One accessor pair for every input
