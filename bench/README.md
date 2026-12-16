@@ -121,8 +121,10 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
   and checks delivery to 2,500 document listeners in registration order.
 - `dom/attr-toggle` adds `disabled` and `aria-busy` to 500 buttons and removes them from
   another 500. The two groups switch each iteration. All buttons keep three other attributes.
-- `dom/live-children` removes 1,000 elements through `children[0]` and checks that their
-  interleaved text siblings remain.
+- `dom/live-children` and `dom/live-children-large` remove 1,000 and 16,000 elements through
+  `children[0]` and check that their interleaved text siblings remain.
+- `dom/live-children-mixed` removes 4,000 elements, alternating indexed, `item`, named and iterator
+  reads. The large and mixed stress rows run only on ctrl-dom; the 1,000-element row compares engines.
 - `dom/table-append` builds 500 rows with five cells each using `insertRow()` and
   `insertCell()`. Clearing the previous rows is untimed.
 - `dom/selector-siblings` checks `:first-child`, `:last-child` and `:only-of-type` on 500 spans.
@@ -883,6 +885,25 @@ post-GC heap and peak RSS in MiB.
 
 On both Bun stable and Node, `react/form-100-rerender` and `react/fill-10-submit`
 had overlapping timing ranges across builds.
+
+**Large live `children` collections.** Clearing a removed head slot and advancing the
+start index avoids shifting the array for every `children[0].remove()`. Named and
+iterator reads also honor the offset, so mixing reads with removals does not
+reintroduce copying. Seven alternating pairs of fresh processes on Node 26.15.0:
+
+| Workload | Before, ms [min–max] | After, ms [min–max] | Post-GC heap, MiB | Peak RSS, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000 front removals | 0.192 [0.163–0.227] | 0.188 [0.143–0.216] | 22.82 → 22.90 | 134.7 → 135.1 |
+| 16,000 front removals | 17.75 [17.46–18.54] | 2.09 [2.00–2.25] | 28.26 → 28.27 | 190.6 → 190.2 |
+| 4,000 mixed-read removals | 0.412 [0.377–0.452] | 0.383 [0.355–0.413] | 23.98 → 24.01 | 154.6 → 154.0 |
+
+The 16,000-element case was 87–89% faster in every pair. The two smaller cases
+had overlapping ranges, as did the 1,000-row keyed React list and the 100-field
+React form rerender. This is a large-collection fix, not a general render speedup.
+An isolated 49-child churn loop took 1.35 → 1.45 ms per 10,000 remove-and-append
+pairs, with overlapping ranges. On Bun 1.3.1-canary.23 (five alternating pairs),
+16,000 removals took 2.04 [1.88–2.15] → 1.43 [1.42–1.52] ms; median
+post-GC heap and peak RSS were 41.8 → 39.1 MiB and 189.5 → 185.5 MiB.
 
 **Live child collections** (2026-12-11). An insert or removal before the last child
 used to rewrite every `childNodes` index. Walking back from the new length lets an edit before a fixed
