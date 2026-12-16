@@ -33,7 +33,7 @@ import {
 import type { Element } from "@ctrl/dom";
 import { isRegExpWhitespace } from "../text-whitespace.ts";
 import { daaGetRole, anyTag, type Flavor } from "./role.ts";
-import { controlValue, inputType, isLabelable, labelsOf, selectedOptions } from "./forms.ts";
+import { controlValue, inputType, labelsOf, selectedOptions } from "./forms.ts";
 import { queryIdRefs, textContent } from "./tree.ts";
 import { isDisplayInline, isDisplayNone, isVisibilityHidden, pseudoText } from "./style.ts";
 import { $styleVersion, $version, getComputedStyleOverride } from "@ctrl/dom/internal";
@@ -196,11 +196,10 @@ function wrapperOf(n: NodeImpl): Element {
 }
 
 /** dom-accessibility-api isHidden (2A). */
-function isHidden(ctx: Ctx, n: NodeImpl): boolean {
+function isHidden(n: NodeImpl, gcs: GetComputedStyle | null): boolean {
   if (n.type !== ELEMENT_NODE) return false;
   if (((n.flags & F_HIDDEN_OR_POPOVER) !== 0 && attr(n, "hidden") !== null) || ariaAttr(n, "aria-hidden") === "true")
     return true;
-  const gcs = ctx.gcs;
   if (gcs !== null) {
     const style = gcs(wrapperOf(n));
     return style.getPropertyValue("display") === "none" || style.getPropertyValue("visibility") === "hidden";
@@ -208,10 +207,10 @@ function isHidden(ctx: Ctx, n: NodeImpl): boolean {
   return isDisplayNone(n) || isVisibilityHidden(n);
 }
 
-function displayIsInline(ctx: Ctx, n: NodeImpl): boolean {
-  const gcs = ctx.gcs;
-  if (gcs !== null) return gcs(wrapperOf(n)).getPropertyValue("display") === "inline";
-  return isDisplayInline(n);
+/** Even an empty non-inline element separates the text on either side. */
+function withDisplaySpacing(n: NodeImpl, text: string, gcs: GetComputedStyle | null): string {
+  const inline = gcs === null ? isDisplayInline(n) : gcs(wrapperOf(n)).getPropertyValue("display") === "inline";
+  return inline ? text : ` ${text} `;
 }
 
 /** getTextualContent(getComputedStyle(node, pseudo)) */
@@ -321,9 +320,7 @@ function childText(ctx: Ctx, child: NodeImpl, isEmbeddedInLabel: boolean): strin
     return child.data;
   }
   const result = computeTextAlternative(ctx, child, isEmbeddedInLabel, false, true);
-  // TODO (upstream): unclear why display affects the delimiter, see https://github.com/w3c/accname/issues/3
-  if (child.type === ELEMENT_NODE && !displayIsInline(ctx, child)) return ` ${result} `;
-  return result;
+  return child.type === ELEMENT_NODE ? withDisplaySpacing(child, result, ctx.gcs) : result;
 }
 
 function slotAssignedNodes(slot: NodeImpl): NodeImpl[] | null {
@@ -464,7 +461,7 @@ function computeTextAlternative(
   if (recursion && current.ns === SVG_NS && ctx.gcs === null && !ctx.pseudo && isSilentSvg(current)) return "";
 
   // 2A: https://w3c.github.io/accname/#step2A
-  if (!ctx.hidden && !isReferenced && isHidden(ctx, current)) {
+  if (!ctx.hidden && !isReferenced && isHidden(current, ctx.gcs)) {
     consulted.add(current);
     return "";
   }
@@ -696,55 +693,49 @@ export function directAriaLabelMayMatch(root: NodeImpl, name: string): boolean |
   return flat === "" ? null : flat === name;
 }
 
-/**
- * When `root` is a single-text-node leaf whose visible accessible name is purely its flat text
- * (no `aria-label`/`aria-labelledby`/`aria-owns`, no host-language special alt/label), returns
- * that flat text without checking CSS visibility. Returns `null` for everything else.
- */
+/** Mirror computeMiscTextAlternative for flat button content, skipping spacing at the edges. */
+function buttonText(root: NodeImpl): string | null {
+  let out = "";
+  for (let child = root.first; child !== null; child = child.next) {
+    if (child.type === TEXT_NODE) {
+      out += child.data;
+      continue;
+    }
+    if (child.type === COMMENT_NODE) continue;
+    if (child.ns === SVG_NS) {
+      if (out !== "" && child.next !== null) out += withDisplaySpacing(child, "", null);
+      continue;
+    }
+    if (child.tag !== T.span || (child.flags & (F_ARIA_ATTRS | F_ROLE_ATTR)) !== 0) return null;
+    const text = child.first;
+    if (text === null || text !== child.last || text.type !== TEXT_NODE || isHidden(child, null)) return null;
+    if (out === "" && child.next === null) out = text.data;
+    else out += withDisplaySpacing(child, text.data.trim(), null);
+  }
+  if (out === "") return null;
+  // Wait until the label qualifies so a nested label doesn't make us walk a large SVG twice.
+  for (let child = root.first; child !== null; child = child.next) {
+    if (child.ns === SVG_NS && ariaAttr(child, "aria-hidden") !== "true" && !isSilentSvg(child)) return null;
+  }
+  return out;
+}
+
+/** Before checking visibility, only prefilter leaves. Walking a button's subtree must wait
+ * until computeAccessibleNameImpl has checked the document and style versions. */
 export function fastVisibleLeafNameImpl(root: NodeImpl, flavor: Flavor): string | null {
   const child = root.first;
   if (child === null || child !== root.last || child.type !== TEXT_NODE) return null;
-  const rootRole = daaGetRole(root, flavor);
-  if (rootRole === null || prohibitsNaming(rootRole, flavor) || !allowsNameFromContent(rootRole)) return null;
-  const tag = anyTag(root);
-  if (
-    tag === T.input ||
-    tag === T.slot ||
-    tag === T.img ||
-    tag === T.area ||
-    tag === T.fieldset ||
-    tag === T.table ||
-    tag === T.svg ||
-    tag === T.optgroup
-  )
-    return null;
-  if ((root.flags & F_ARIA_ATTRS) !== 0) {
-    if (
-      ariaAttr(root, "aria-labelledby") !== null ||
-      ariaAttr(root, "aria-label") !== null ||
-      ariaAttr(root, "aria-owns") !== null
-    )
-      return null;
-  }
-  // Step 2A gives "" to any element with a `hidden` attribute; the caller's accessibility check
-  // only covers HTML elements (`element.hidden === true`), so the rest take the full computation.
-  if (root.ns !== HTML_NS && attr(root, "hidden") !== null) return null;
-  if (isLabelable(root)) {
-    const labels = labelsOf(root);
-    if (labels !== null && labels.length !== 0) return null;
-  }
-  const text = asFlatString(child.data);
-  return text === "" ? null : text;
+  const role = daaGetRole(root, flavor);
+  if (role === null || prohibitsNaming(role, flavor)) return null;
+  return fastContentName(root, role, true);
 }
 
-/**
- * Fast path for default-options name computation on a single-text-node leaf element
- * (e.g. `<button>Save</button>`, `<div role="option">Item 42</div>`, `<h1>Title</h1>`).
- * Returns the flat name string, `""` if hidden, or `null` to fall back to `computeTextAlternative`.
- */
-function fastLeafTextName(root: NodeImpl, rootRole: string | null, knownVisible: boolean): string | null {
+/** Default styles only. Empty text can fall back to a title, so leave it to the full algorithm. */
+function fastContentName(root: NodeImpl, rootRole: string | null, knownVisible: boolean): string | null {
   const child = root.first;
-  if (child === null || child !== root.last || child.type !== TEXT_NODE) return null;
+  if (child === null) return null;
+  const singleText = child === root.last && child.type === TEXT_NODE;
+  if (!singleText && root.tag !== T.button) return null;
   if (!allowsNameFromContent(rootRole)) return null;
   const tag = anyTag(root);
   if (
@@ -758,25 +749,20 @@ function fastLeafTextName(root: NodeImpl, rootRole: string | null, knownVisible:
     tag === T.optgroup
   )
     return null;
-  if ((root.flags & F_ARIA_ATTRS) !== 0) {
-    if (
-      (!knownVisible && ariaAttr(root, "aria-hidden") === "true") ||
-      ariaAttr(root, "aria-labelledby") !== null ||
+  if (
+    (root.flags & F_ARIA_ATTRS) !== 0 &&
+    (findAttr(root, "aria-labelledby") !== null ||
       ariaAttr(root, "aria-label") !== null ||
-      ariaAttr(root, "aria-owns") !== null
-    )
-      return null;
-  }
-  // 2A (isHidden). `knownVisible` is Testing Library's isInaccessible having said no: that settles
-  // display, visibility, aria-hidden and, for HTML elements only, the `hidden` attribute.
+      ariaAttr(root, "aria-owns") !== null)
+  )
+    return null;
+  // Testing Library only checks the hidden attribute on HTML elements.
   if (knownVisible) {
     if (root.ns !== HTML_NS && attr(root, "hidden") !== null) return "";
-  } else if (attr(root, "hidden") !== null || isDisplayNone(root) || isVisibilityHidden(root)) return "";
-  if (isLabelable(root)) {
-    const labels = labelsOf(root);
-    if (labels !== null && labels.length !== 0) return null;
-  }
-  const text = asFlatString(child.data);
+  } else if (isHidden(root, null)) return "";
+  const source = singleText ? child.data : buttonText(root);
+  if (source === null || labelsOf(root)?.length) return null;
+  const text = asFlatString(source);
   return text === "" ? null : text;
 }
 
@@ -805,7 +791,7 @@ export function computeAccessibleNameImpl(
     if (cached != null) return cached;
   }
   if (defaultOpts) {
-    const fast = fastLeafTextName(root, rootRole, knownVisible);
+    const fast = fastContentName(root, rootRole, knownVisible);
     if (fast !== null) {
       if (cacheable) nodeCache(root).forQuery(doc[$version], doc[$styleVersion]).name = fast;
       return fast;

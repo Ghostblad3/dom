@@ -97,7 +97,9 @@ React + testing-library (unmodified development React 19; unmount and resets unt
 - `react/icon-button-queries` finds ten buttons by accessible name in a 200-row list, changing
   each button’s star/unstar label before the next lookup.
 - `react/icon-text-button-queries` finds ten text buttons with icons by accessible name in a
-  200-row list, renaming each one before the next lookup.
+  200-row list, renaming each one before the next lookup. `react/icon-text-button-queries-unchanged`
+  repeats the same lookups without edits to measure reuse of cached names.
+  `react/icon-text-button-queries-split` renames the first of two spans in each matching label.
 - `react/jest-dom-matchers`: ten jest-dom matchers (visibility, accessible name and description,
   role, disabled, checked, required, text content) on a login form, after a mutation that
   invalidates cached roles, names and styles.

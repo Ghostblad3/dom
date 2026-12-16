@@ -1228,9 +1228,9 @@ const iconButtonQueries: Workload = {
   },
 };
 
-const iconTextButtonQueries: Workload = {
-  id: "react/icon-text-button-queries",
-  title: "Find and rename ten text buttons with icons in a 200-row list",
+const iconTextButtonQueries = (mode: "rename" | "unchanged" | "split"): Workload => ({
+  id: `react/icon-text-button-queries${mode === "rename" ? "" : `-${mode}`}`,
+  title: `Find${mode === "unchanged" ? "" : " and rename"} ten buttons with icons and ${mode === "split" ? "split " : ""}labels in a 200-row list`,
   kind: "react",
   warmup: 5,
   iterations: 30,
@@ -1255,9 +1255,13 @@ const iconTextButtonQueries: Workload = {
         h("path", { d: "m15 5 4 4" }),
         h("circle", { cx: 12, cy: 12, r: 3 }),
       );
-    const rows = Array.from({ length: 200 }, (_, i) =>
-      h("li", { key: i }, h("button", null, icon(), h("span", null, `Edit item ${i}`))),
-    );
+    const split = mode === "split";
+    const rows = Array.from({ length: 200 }, (_, i) => {
+      const button = split
+        ? h("button", null, icon(), h("span", null, "Edit"), " ", h("span", null, `item ${i}`))
+        : h("button", null, icon(), h("span", null, `Edit item ${i}`));
+      return h("li", { key: i }, button);
+    });
     const view = rtl.render(h("ul", null, rows));
     const buttons = view.container.querySelectorAll("button");
     const picks = Array.from({ length: 10 }, (_, k) => (k * 37 + 11) % rows.length);
@@ -1269,14 +1273,14 @@ const iconTextButtonQueries: Workload = {
         const found = [];
         for (const i of picks) {
           const button = view.getByRole("button", { name: `${before} item ${i}` });
-          button.querySelector("span").textContent = `${after} item ${i}`;
+          if (mode !== "unchanged") button.querySelector("span").textContent = split ? after : `${after} item ${i}`;
           found.push(button);
         }
-        renamed = !renamed;
+        if (mode !== "unchanged") renamed = !renamed;
         return found;
       },
       verify(found: any) {
-        for (let k = 0; k < picks.length; k++) eq(found[k], buttons[picks[k]], "renamed button");
+        for (let k = 0; k < picks.length; k++) eq(found[k], buttons[picks[k]], "matching button");
       },
       close() {
         view.unmount();
@@ -1284,7 +1288,7 @@ const iconTextButtonQueries: Workload = {
       },
     };
   },
-};
+});
 
 const asyncFlows: Workload = {
   id: "react/findby-waitfor",
@@ -1581,7 +1585,9 @@ export const reactWorkloads: Workload[] = [
   fieldQueries("attribute"),
   fieldQueries("label"),
   iconButtonQueries,
-  iconTextButtonQueries,
+  iconTextButtonQueries("rename"),
+  iconTextButtonQueries("unchanged"),
+  iconTextButtonQueries("split"),
   jestDomMatchers,
   asyncFlows,
   churn,

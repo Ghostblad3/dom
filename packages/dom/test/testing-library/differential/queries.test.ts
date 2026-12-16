@@ -328,6 +328,15 @@ describe("ByRole — https://github.com/testing-library/dom-testing-library/blob
   differential([
     { name: "button by name", html: FORM, run: (l, c) => l.getByRole(c, "button", { name: "Create" }) },
     {
+      name: "a qualified aria-labelledby lookup takes precedence over plain and icon button text",
+      html: '<span id="ref">Reference</span><button>Edit</button><button><svg></svg><span>Edit</span></button>',
+      run: (l, c) => {
+        const buttons = c.querySelectorAll("button");
+        for (const button of buttons) button.setAttributeNS("urn:test", "aria-labelledby", "ref");
+        return ["Reference", "Edit"].map((name) => l.queryAllByRole(c, "button", { name }).length);
+      },
+    },
+    {
       name: "implicit role candidates follow attribute changes in HTML and SVG",
       html: '<button id="b"></button><input id="i" type="button"><a id="a"></a><svg><a id="s" href="#"></a></svg>',
       run: (l, c) => {
@@ -359,6 +368,70 @@ describe("ByRole — https://github.com/testing-library/dom-testing-library/blob
         const renamed = names();
         button.parentElement.style.display = "none";
         return [initial, referenced, renamed, names()];
+      },
+    },
+    {
+      name: "split button labels follow inline and block spacing across edits",
+      html: `<button><span>  Open </span><!-- gap --><svg style="display:inline"><path></path></svg><span> menu </span></button>`,
+      run: (l, c) => {
+        const button = c.querySelector("button");
+        const icon = button.querySelector("svg");
+        const end = button.lastElementChild;
+        const names = () =>
+          ["Openmenu", "Open menu", "Open", "Open list"].map((name) => l.queryAllByRole(c, "button", { name }));
+        const inline = names();
+        icon.style.display = "block";
+        const blockIcon = names();
+        icon.style.display = "inline";
+        end.style.display = "block";
+        const blockSpan = names();
+        end.hidden = true;
+        const hidden = names();
+        end.hidden = false;
+        end.style.display = "inline";
+        end.before(" ");
+        const spaced = names();
+        end.setAttribute("aria-label", "list");
+        return [inline, blockIcon, blockSpan, hidden, spaced, names()];
+      },
+    },
+    {
+      name: "button names with decorative icons follow edits, CSS visibility and naming overrides",
+      html: `<style>.gone { visibility: hidden }</style>
+        <button id="action" title="Fallback"><svg><path></path></svg><span>  Edit   item </span></button>
+        <label>Referenced</label><span id="reference">Referenced</span>`,
+      run: (l, c) => {
+        const button = c.querySelector("button");
+        const caption = button.querySelector("span");
+        const names = () =>
+          ["Edit item", "Rename item", "Fallback", "Referenced", "Icon Rename item"].map((name) =>
+            l.queryAllByRole(c, "button", { name }),
+          );
+        const label = c.querySelector("label");
+        const initial = names();
+        caption.textContent = "Rename item";
+        const renamed = names();
+        caption.className = "gone";
+        const hidden = names();
+        caption.className = "";
+        label.htmlFor = "action";
+        const nativeLabel = names();
+        label.removeAttribute("for");
+        caption.setAttribute("aria-label", "Referenced");
+        const ariaLabel = names();
+        caption.removeAttribute("aria-label");
+        const svg = button.querySelector("svg");
+        svg.style.display = "block";
+        const blockIcon = names();
+        const title = c.ownerDocument.createElementNS(svg.namespaceURI, "title");
+        title.textContent = "Icon";
+        svg.append(title);
+        const titled = names();
+        svg.setAttribute("aria-hidden", "true");
+        const decorative = names();
+        svg.removeAttribute("aria-hidden");
+        button.setAttribute("aria-labelledby", "reference");
+        return [initial, renamed, hidden, nativeLabel, ariaLabel, blockIcon, titled, decorative, names()];
       },
     },
     // An icon in a control adds nothing to its name from content (aria/src/accname.ts isSilentSvg
@@ -396,6 +469,8 @@ describe("ByRole — https://github.com/testing-library/dom-testing-library/blob
           names,
           l.queryAllByRole(c, "button", { name: "PlainPlain" }),
           l.queryAllByRole(c, "button", { name: "Plain" }),
+          l.queryAllByRole(c, "button", { name: /^(Before After|InlineJoined)$/ }),
+          l.queryAllByRole(c, "button", { name: /^(Before|Inline)$/ }),
         ];
       },
     },

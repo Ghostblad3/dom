@@ -270,6 +270,12 @@ Exact and fuzzy queries scan the same raw strings in query order, including nati
 labels before `aria-label`. A buffer is refilled after an edit only if it answered
 a query before the edit. Custom matchers and normalizers walk the live tree.
 
+Role queries can check a single text node before testing visibility. For buttons
+with icons, the accessible-name algorithm checks its cache before walking the
+subtree. On a miss, it can combine text nodes and plain visible spans alongside
+decorative SVGs and comments. Non-inline elements separate adjacent text, even
+when the element is a silent icon. Associated labels and richer content use the full algorithm.
+
 ## Spec deviations
 
 Intentional differences from browser specs and jsdom are documented in
