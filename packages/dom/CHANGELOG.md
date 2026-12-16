@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.5](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.4...@ctrl/dom@0.5.5) (2026-12-16)
+
+
+### Performance
+
+* **dom:** Reuse parser and query buffers ([2fd5395](https://github.com/scttcper/dom/commit/2fd53957d71b000cdfa0acacbfb1f3f64be604e9))
+* **dom:** Speed up Bun collections and benchmark Carbon Svelte ([#57](https://github.com/scttcper/dom/issues/57)) ([44f6695](https://github.com/scttcper/dom/commit/44f6695cfeda7e8c9fc69e0873d753f3cef5f64f))
+
 ## [0.5.4](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.3...@ctrl/dom@0.5.4) (2026-12-14)
 
 
