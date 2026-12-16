@@ -5,12 +5,12 @@
 ## Run
 
 ```sh
-pnpm downstream:tanstack-query --install     # first run: clone the pinned commit and install its dependencies
-pnpm downstream:tanstack-query --preset all  # what the results below track
+node downstream/track.ts --run --suites tanstack-query --install  # first run
+node downstream/track.ts --run --suites tanstack-query            # repeat with installed dependencies
 ```
 
 Presets: `smoke` (default, four files) and `all`. The ctrl-dom modes install the published
-`@ctrl/dom` (built by `pnpm build`) into the checkout.
+`@ctrl/dom` (built by `node --run build`) into the checkout.
 
 ## Results
 

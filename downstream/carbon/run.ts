@@ -25,6 +25,7 @@ await runSuite({
   title: "Carbon Components Svelte",
   dir: import.meta.dirname,
   runner: "bun",
+  runtime: () => `Bun ${execFileSync(bun, ["--revision"], { encoding: "utf8" }).trim()}`,
   react: false,
   modes: ["jsdom", "ctrl-dom"],
   bin: "node_modules/svelte-bun/package.json",
@@ -94,7 +95,5 @@ await runSuite({
     writeFileSync(json, JSON.stringify({ startTime, testResults }));
   },
   bucket: (file) => file.split("/")[1],
-  describe: () => [
-    `- Bun ${execFileSync(bun, ["--revision"], { encoding: "utf8" }).trim()}, Svelte 5 DOM tests, stock Testing Library`,
-  ],
+  describe: () => ["- Svelte 5 DOM tests, stock Testing Library"],
 });

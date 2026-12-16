@@ -5,8 +5,8 @@
 ## Run
 
 ```sh
-pnpm downstream:base-ui --install     # first run: clone the pinned commit and install its dependencies
-pnpm downstream:base-ui --preset all  # what the results below track
+node downstream/track.ts --run --suites base-ui --install  # first run
+node downstream/track.ts --run --suites base-ui            # repeat with installed dependencies
 ```
 
 Presets: `smoke` (6 files), `interactions` (13 components) and `all` (what the results track).

@@ -5,8 +5,8 @@
 ## Run
 
 ```sh
-pnpm downstream:react-router --install     # first run: clone the pinned commit and install its dependencies
-pnpm downstream:react-router --preset all  # what the results below track
+node downstream/track.ts --run --suites react-router --install  # first run
+node downstream/track.ts --run --suites react-router            # repeat with installed dependencies
 ```
 
 Presets: `smoke` (4 files) and `all` (what the results track).

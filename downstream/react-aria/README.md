@@ -5,8 +5,8 @@
 ## Run
 
 ```sh
-pnpm downstream:react-aria --install     # first run: clone the pinned commit and install its dependencies
-pnpm downstream:react-aria --preset all  # what the results below track
+node downstream/track.ts --run --suites react-aria --install  # first run
+node downstream/track.ts --run --suites react-aria            # repeat with installed dependencies
 ```
 
 Presets: `smoke` (8 components), `interactions` (interactions, focus and selection hooks) and `all` (what the results track).

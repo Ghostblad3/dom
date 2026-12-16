@@ -4,14 +4,14 @@
 // still open on @ctrl/dom is declared with `test.fails` and points at its TRIAGE.md entry, so a clean
 // run passes. Run it (after a cached build) with:
 //
-//   pnpm downstream:repros
+//   node --run downstream:repros
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
     name: "downstream-repros",
     root: import.meta.dirname,
-    include: ["*/repros/**/*.test.ts"], // base-ui/repros, radix/repros, …
+    include: ["*/repros/**/*.test.ts", "lib/*.test.ts"],
     environment: "node",
   },
 });

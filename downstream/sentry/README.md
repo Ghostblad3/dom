@@ -5,8 +5,8 @@
 ## Run
 
 ```sh
-pnpm downstream:sentry --install     # first run: clone the pinned commit and install its dependencies
-pnpm downstream:sentry --preset all  # what the results below track
+node downstream/track.ts --run --suites sentry --install  # first run
+node downstream/track.ts --run --suites sentry            # repeat with installed dependencies
 ```
 
 Presets: `smoke` (12 files, the default), `perf` (37 files, for quick A/B runs), `components`

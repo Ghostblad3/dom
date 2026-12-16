@@ -5,8 +5,8 @@
 ## Run
 
 ```sh
-pnpm downstream:radix --install     # first run: clone the pinned commit and install its dependencies
-pnpm downstream:radix --preset all  # what the results below track
+node downstream/track.ts --run --suites radix --install  # first run
+node downstream/track.ts --run --suites radix            # repeat with installed dependencies
 ```
 
 Presets: `smoke` (6 packages), `interactions` (24 packages) and `all` (what the results track).

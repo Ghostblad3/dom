@@ -7,9 +7,8 @@
 Use Bun canary (measured with `1.5.0-canary.1+398997924`). Set `CARBON_BUN` to its absolute path or put the executable at `downstream/carbon/output/bun`. Otherwise the runner uses `bun` on PATH. Stable 1.4.5 lacks Carbon's `--isolate=modules` option.
 
 ```sh
-node --run downstream:carbon -- --install
-node --run downstream:carbon -- --preset all --rounds 3
-node downstream/track.ts --suites carbon
+node downstream/track.ts --run --suites carbon --install  # first run
+node downstream/track.ts --run --suites carbon            # repeat with installed dependencies
 ```
 
 The smoke preset covers Button, Checkbox, Modal and Tabs. The full preset runs 663 DOM files and excludes the 255 files marked for Node. See [HARNESS.md](HARNESS.md) for the setup and [TRIAGE.md](TRIAGE.md) for the differences.

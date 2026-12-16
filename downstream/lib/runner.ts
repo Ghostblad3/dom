@@ -7,7 +7,7 @@
 //   2. install upstream's own frozen dependencies (--install), record the versions they resolve
 //   3. build and install the published @ctrl/dom into the checkout (../release.ts) for the
 //      ctrl-dom modes: never our TypeScript sources
-//   4. run every mode, jsdom first as the baseline (--rounds N interleaves them), each into a fresh
+//   4. run every mode, rotating which goes first each round, each into a fresh
 //      output/<label>/<mode>/: report.json, summary.json, run.log and the probe's records
 //   5. check the guards, write results/<date>-<label>.md
 //
@@ -23,6 +23,7 @@
 // than jsdom. Failing tests alone do not: downstream/track.ts compares them with the baseline.
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   createWriteStream,
   existsSync,
@@ -35,6 +36,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs, stripVTControlCharacters, type ParseArgsOptionsConfig } from "node:util";
+import { parseReport, roundOrder, testSelection, type Assertion } from "./results.ts";
 import { buildRelease, describeRelease, installRelease, type InstalledRelease } from "../release.ts";
 
 export const MODES = ["jsdom", "ctrl-dom", "ctrl-dom-full"] as const;
@@ -106,6 +108,8 @@ export interface Suite {
   /** The suite's directory (import.meta.dirname): manifest.json, output/, results/. */
   dir: string;
   runner: "vitest" | "jest" | "bun";
+  /** Runtime executing the tests when it differs from the Node harness. */
+  runtime?(): string;
   /** Require React peers in the installed release (default true). */
   react?: boolean;
   modes?: string[];
@@ -151,14 +155,6 @@ export interface Suite {
   collect?(ctx: ModeContext): unknown;
   /** Extra report sections after the per-mode table. */
   report?(ctx: Context, runs: ModeRun[]): string[];
-}
-
-interface Assertion {
-  key: string;
-  file: string;
-  name: string;
-  status: string;
-  messages: string[];
 }
 
 export interface ModeRun {
@@ -238,6 +234,8 @@ export async function runSuite(suite: Suite): Promise<void> {
   if (filters === undefined)
     throw new Error(`Unknown preset ${preset}; use ${Object.keys(presets).join(", ")} or --files.`);
   const modes = list(flags.modes);
+  if (!modes.length || new Set(modes).size !== modes.length)
+    throw new Error("Specify at least one mode and no duplicates");
   for (const mode of modes)
     if (!modesAllowed.includes(mode)) throw new Error(`Unknown mode ${mode}; use ${modesAllowed.join(", ")}`);
   const shims = list(flags.shims);
@@ -299,9 +297,13 @@ export async function runSuite(suite: Suite): Promise<void> {
   suite.prepare?.(ctx);
   const output = join(suite.dir, "output", label);
   const runs: ModeRun[] = [];
+  const runId = randomUUID();
+  const runtime = suite.runtime?.() ?? `Node.js ${process.versions.node}`;
+  const guards: string[] = [];
+  let selection: string | undefined;
   try {
     for (let round = 1; round <= rounds; round++)
-      for (const mode of modes) {
+      for (const mode of roundOrder(modes, round)) {
         const out = join(output, mode);
         // Stale reports must never masquerade as passes.
         rmSync(out, { recursive: true, force: true });
@@ -315,6 +317,11 @@ export async function runSuite(suite: Suite): Promise<void> {
         };
         const at = runs.findIndex((r) => r.mode === mode);
         const run = await runMode(modeCtx, runs[at], rounds > 1 ? `, round ${round}/${rounds}` : "");
+        const tests = testSelection(run.assertions);
+        selection ??= tests;
+        const errors = guardFailures(run);
+        if (tests !== selection) errors.push(`${mode}: test selection changed from the first run`);
+        for (const error of errors) guards.push(`round ${round}, ${error}`);
         if (at === -1) runs.push(run);
         else runs[at] = run;
         writeFileSync(
@@ -326,6 +333,12 @@ export async function runSuite(suite: Suite): Promise<void> {
               extra: undefined,
               round,
               rounds,
+              runId,
+              checkout,
+              runtime,
+              workers,
+              selection: tests,
+              guards,
               commit,
               preset,
               filters,
@@ -347,7 +360,6 @@ export async function runSuite(suite: Suite): Promise<void> {
   }
 
   // 5. Guards and report.
-  const guards = guardFailures(runs);
   if (flags.report) {
     const date = new Date().toLocaleDateString("sv-SE");
     const results = join(suite.dir, "results");
@@ -356,7 +368,7 @@ export async function runSuite(suite: Suite): Promise<void> {
       `- upstream: ${manifest.repository.replace(/\.git$/, "")} @ \`${commit}\` (${committed}) — ${subject}`,
       `- pinned: \`${manifest.commit}\`${commit === manifest.commit ? "" : " (**--latest: differs from the pin**)"}`,
       `- selection: ${filters.length ? filters.map((f) => `\`${f}\``).join(", ") : "every test"}${flags.grep ? `, -t \`${flags.grep}\`` : ""}`,
-      `- node ${process.version}, ${workers} workers in every mode, ${rounds} round(s)${rounds > 1 ? " interleaved (wall and peak RSS are medians, counts from the last round)" : ""}`,
+      `- ${runtime}, ${workers} workers in every mode, ${rounds} round(s)${rounds > 1 ? " in rotating order (median wall and peak RSS, final-round counts)" : ""}`,
       `- upstream versions: ${Object.entries(versions)
         .map(([name, version]) => `${name}@${version}`)
         .join(", ")}`,
@@ -372,11 +384,7 @@ export async function runSuite(suite: Suite): Promise<void> {
     console.log(`\nReport: ${relative(process.cwd(), path)}`);
   }
   if (guards.length) console.error(`\nGuard failures:\n- ${guards.join("\n- ")}`);
-  const jsdom = runs.find((r) => r.mode === "jsdom");
-  process.exitCode =
-    guards.length || runs.some((r) => !r.report || (jsdom?.report && r.assertions.size !== jsdom.assertions.size))
-      ? 1
-      : 0;
+  process.exitCode = guards.length ? 1 : 0;
 }
 
 function positive(flag: string, value: string): number {
@@ -559,31 +567,7 @@ async function runMode(ctx: ModeContext, previous: ModeRun | undefined, round: s
     rssSamples: [...(previous?.rssSamples ?? []), ...(rss ? [Number(rss[1])] : [])],
     unstable: [...(previous?.unstable ?? [])],
   };
-  if (run.report) {
-    const report = JSON.parse(readFileSync(json, "utf8"));
-    for (const file of report.testResults) {
-      const rel = relative(checkout, file.name);
-      const seen = new Map<string, number>();
-      if (file.status === "failed" && file.assertionResults.length === 0)
-        run.suiteErrors.push({
-          file: rel,
-          message: stripVTControlCharacters(String(file.message ?? ""))
-            .trim()
-            .split("\n")
-            .slice(0, 8)
-            .join("\n"),
-        });
-      for (const t of file.assertionResults) {
-        const n = (seen.get(t.fullName) ?? 0) + 1;
-        seen.set(t.fullName, n);
-        const key = `${rel} :: ${t.fullName}${n > 1 ? ` [${n}]` : ""}`;
-        const status = t.status === "passed" || t.status === "failed" ? t.status : "skipped";
-        run.assertions.set(key, { key, file: rel, name: t.fullName, status, messages: t.failureMessages ?? [] });
-        run[status as "passed" | "failed" | "skipped"]++;
-      }
-    }
-    run.files = report.testResults.length;
-  }
+  if (run.report) Object.assign(run, parseReport(JSON.parse(readFileSync(json, "utf8")), checkout));
   const receipts = readJsonl(join(out, "environments.jsonl"));
   run.receipts = receipts.length;
   run.probeErrors = [...new Set(receipts.flatMap((r) => (r.error ? [String(r.error)] : [])))];
@@ -647,18 +631,20 @@ function sampleTreeRss(root: number): { stop(): number } {
   };
 }
 
-function guardFailures(runs: ModeRun[]): string[] {
+function guardFailures(r: ModeRun): string[] {
   const failures: string[] = [];
-  for (const r of runs) {
-    if (r.probeErrors.length) failures.push(`${r.mode}: probe errors: ${r.probeErrors.join("; ")}`);
-    if (r.files > 0 && r.receipts === 0) failures.push(`${r.mode}: no probe receipts (the probe never ran)`);
-    for (const [name, ids] of Object.entries(r.reactCopies))
-      if (ids.length > 1) failures.push(`${r.mode}: ${ids.length} copies of ${name}: ${ids.join(", ")}`);
-    if (r.workspaceLoads.length)
-      failures.push(`${r.mode}: loaded from this repository, not the checkout: ${r.workspaceLoads.join(", ")}`);
-    if (r.stockTestingLibrary.length)
-      failures.push(`${r.mode}: stock Testing Library loaded: ${r.stockTestingLibrary.join(", ")}`);
-  }
+  if (!r.report || !(r.passed + r.failed)) failures.push(`${r.mode}: missing or empty report`);
+  if (r.suiteErrors.length) failures.push(`${r.mode}: ${r.suiteErrors.length} suite errors`);
+  if (r.signal || (r.code !== 0 && !(r.code === 1 && r.failed)))
+    failures.push(`${r.mode}: unexpected exit ${r.signal ?? r.code}`);
+  if (r.probeErrors.length) failures.push(`${r.mode}: probe errors: ${r.probeErrors.join("; ")}`);
+  if (r.files > 0 && r.receipts === 0) failures.push(`${r.mode}: no probe receipts (the probe never ran)`);
+  for (const [name, ids] of Object.entries(r.reactCopies))
+    if (ids.length > 1) failures.push(`${r.mode}: ${ids.length} copies of ${name}: ${ids.join(", ")}`);
+  if (r.workspaceLoads.length)
+    failures.push(`${r.mode}: loaded from this repository, not the checkout: ${r.workspaceLoads.join(", ")}`);
+  if (r.stockTestingLibrary.length)
+    failures.push(`${r.mode}: stock Testing Library loaded: ${r.stockTestingLibrary.join(", ")}`);
   return failures;
 }
 

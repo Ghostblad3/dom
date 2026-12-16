@@ -1,4 +1,4 @@
-// The published packages for the downstream runners. `pnpm build` builds each package's dist/, and
+// The published packages for the downstream runners. `node --run build` builds each package's dist/, and
 // installRelease copies what the package publishes (its `files` and package.json) into a
 // checkout's node_modules the way a package manager installs a dependency. Every suite then
 // loads @ctrl/dom as its users get it, from the built bundles: never our TypeScript sources, which
@@ -44,17 +44,17 @@ const RELEASES = {
 type ReleaseName = keyof typeof RELEASES;
 
 /**
- * `pnpm build` (cached by Turborepo), so the installed packages match the working tree. Pass
+ * `node --run build` (cached by Turborepo), so the installed packages match the working tree. Pass
  * `false` (a runner's `--no-build`) to install the dist/ already built.
  */
 export function buildRelease(build: boolean): void {
   if (build) {
-    console.log("\n=== pnpm build (dist/ for the installed @ctrl/dom) ===");
-    const result = spawnSync("pnpm", ["run", "build"], { cwd: repo, stdio: "inherit" });
-    if (result.status !== 0) throw new Error(`pnpm build exited ${result.status ?? result.signal}`);
+    console.log("\n=== node --run build (dist/ for the installed @ctrl/dom) ===");
+    const result = spawnSync(process.execPath, ["--run", "build"], { cwd: repo, stdio: "inherit" });
+    if (result.status !== 0) throw new Error(`node --run build exited ${result.status ?? result.signal}`);
   }
   for (const dir of Object.values(RELEASES))
-    if (!existsSync(join(repo, dir, "dist"))) throw new Error(`${dir}/dist is missing: run pnpm build`);
+    if (!existsSync(join(repo, dir, "dist"))) throw new Error(`${dir}/dist is missing: run node --run build`);
 }
 
 /**

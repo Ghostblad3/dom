@@ -46,6 +46,5 @@ Each suite runs the project's unmodified tests at a pinned commit: on **jsdom** 
 | [React Router](../downstream/react-router/README.md) (`packages/react-router`, Jest in ESM mode) | [remix-run/react-router@2b87b31](https://github.com/remix-run/react-router/tree/2b87b3182acd12fb94dd48f8aba21941f83bfc8f) | 3,076 | 3,076 | 3,072 | 3,072 |
 <!-- downstream:end -->
 
-Rerun a suite with `node downstream/<suite>/run.ts --install --preset all` (each suite's
-README in [downstream/](../downstream) has the details), then
-compare with the baseline: `node downstream/track.ts --suites <suite>`.
+Run `node downstream/track.ts --run --suites <suite>` to repeat the measurements and compare
+with the baseline. Add `--install` on the first run. See the [benchmark method](../downstream/README.md).
