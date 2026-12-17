@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.7](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.6...@ctrl/dom@0.5.7) (2026-12-16)
+
+
+### Bug Fixes
+
+* **dom:** Keep indices live and speed up form and text queries ([6a7eddd](https://github.com/scttcper/dom/commit/6a7edddf793c01a709066248d374dddff19b1011))
+
+
+### Performance
+
+* **dom:** Batch named shadow slot reassignment ([#67](https://github.com/scttcper/dom/issues/67)) ([654e1d1](https://github.com/scttcper/dom/commit/654e1d15132944ba09d5ee6120c6502e43ff54b7))
+* **dom:** Keep the base URL cached across unrelated edits ([162d575](https://github.com/scttcper/dom/commit/162d5750e730198d6427d5136844d5a94c5de25f))
+* **dom:** Speed up role queries for buttons with decorative icons ([fe7fd8f](https://github.com/scttcper/dom/commit/fe7fd8f5a5d9553068a1d9104265d1422ace00dc))
+* **dom:** Speed up style checks and React key warnings ([#68](https://github.com/scttcper/dom/issues/68)) ([169f652](https://github.com/scttcper/dom/commit/169f652fd269dc6ea2f40b943f71f7e4790b35ea))
+* **testing-library:** Index repeated exact queries ([a1e1adc](https://github.com/scttcper/dom/commit/a1e1adcd37e46f5cb428c2aaa86e79f41b460e66))
+
 ## [0.5.6](https://github.com/scttcper/dom/compare/@ctrl/dom@0.5.5...@ctrl/dom@0.5.6) (2026-12-16)
 
 
