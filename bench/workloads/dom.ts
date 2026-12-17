@@ -558,6 +558,43 @@ export const domWorkloads: Workload[] = [
     },
   },
   {
+    id: "dom/selector-nth-of-type",
+    title: "Query forward and reverse type indices on 2,000 interleaved siblings after a move",
+    kind: "dom",
+    iterations: 60,
+    warmup: 15,
+    setup({ document }) {
+      const parent = document.createElement("section");
+      parent.innerHTML = "<span></span><div></div>".repeat(1000);
+      document.body.append(parent);
+      return {
+        beforeEach() {
+          parent.append(parent.firstElementChild!, parent.firstElementChild!.nextElementSibling!);
+        },
+        run() {
+          return [
+            parent.querySelectorAll(":nth-of-type(4n+2)"),
+            parent.querySelectorAll(":nth-last-of-type(4n+2)"),
+          ] as const;
+        },
+        verify([forward, reverse]: readonly [ArrayLike<unknown>, ArrayLike<unknown>]) {
+          const children = parent.children;
+          eq(forward.length, 500, "forward matches");
+          eq(reverse.length, 500, "reverse matches");
+          for (let i = 0; i < 250; i++) {
+            eq(forward[2 * i], children[8 * i + 2], "forward span");
+            eq(forward[2 * i + 1], children[8 * i + 3], "forward div");
+            eq(reverse[2 * i], children[8 * i + 4], "reverse span");
+            eq(reverse[2 * i + 1], children[8 * i + 5], "reverse div");
+          }
+        },
+        close() {
+          parent.remove();
+        },
+      };
+    },
+  },
+  {
     id: "dom/selector-warm",
     title: "Warm selector queries, 250 rows",
     kind: "dom",

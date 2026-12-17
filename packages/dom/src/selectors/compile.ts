@@ -189,8 +189,11 @@ export class NthMemo {
   index = 0;
   version = -1;
   parent: NodeImpl | null = null;
+  /** Total for :nth-last-child, or the remaining sibling-walk budget for :nth-*-of-type. */
   count = 0;
   countVersion = -1;
+  /** Only the current parent's index, cleared after the query even when it returns early. */
+  typeIndices: Map<NodeImpl, number> | null = null;
 
   constructor(a: number, b: number) {
     this.a = a;
@@ -740,6 +743,7 @@ export function resetMemos(memos: NthMemo[]): void {
     memo.parent = null;
     memo.version = -1;
     memo.countVersion = -1;
+    memo.typeIndices = null;
   }
 }
 
@@ -1548,18 +1552,19 @@ function anb(a: number, b: number, idx: number): boolean {
 
 /** https://drafts.csswg.org/selectors-4/#child-index */
 function matchNth(t: Test, el: NodeImpl): boolean {
+  const memo = t.nth!;
+  if (t.op === O_NTH_OF_TYPE || t.op === O_NTH_LAST_OF_TYPE)
+    return matchNthOfType(memo, el, t.op === O_NTH_LAST_OF_TYPE);
   const list = t.list;
   if (list !== null && !matchList(list, el)) return false;
   const version = el.doc[$version];
-  const memo = t.nth!;
-  const ofType = t.op === O_NTH_OF_TYPE || t.op === O_NTH_LAST_OF_TYPE;
-  const fromEnd = t.op === O_NTH_LAST_CHILD || t.op === O_NTH_LAST_OF_TYPE;
+  const fromEnd = t.op === O_NTH_LAST_CHILD;
   // Forward index, with a memo keyed by the previous counted sibling (consecutive siblings in
   // tree-order scans cost O(1) each instead of O(index)).
   let idx = 1;
   let p = el.prev;
   while (p !== null) {
-    if (p.type === ELEMENT_NODE && (ofType ? sameType(p, el) : list === null || matchList(list, p))) break;
+    if (p.type === ELEMENT_NODE && (list === null || matchList(list, p))) break;
     p = p.prev;
   }
   if (p !== null) {
@@ -1568,7 +1573,7 @@ function matchNth(t: Test, el: NodeImpl): boolean {
     } else {
       idx = 2;
       for (let q = p.prev; q !== null; q = q.prev) {
-        if (q.type === ELEMENT_NODE && (ofType ? sameType(q, el) : list === null || matchList(list, q))) idx++;
+        if (q.type === ELEMENT_NODE && (list === null || matchList(list, q))) idx++;
       }
     }
   }
@@ -1576,24 +1581,94 @@ function matchNth(t: Test, el: NodeImpl): boolean {
   memo.index = idx;
   memo.version = version;
   if (!fromEnd) return anb(memo.a, memo.b, idx);
-  // From the end: total count of counted siblings (memoized per parent; only valid for :nth-last-child without `of`
-  // and without type, since the memo is shared across element types).
+  // From the end: total count of counted siblings (memoized per parent only without `of`).
   const parent = el.parent;
   let total: number;
-  if (!ofType && list === null && parent !== null && parent === memo.parent && memo.countVersion === version) {
+  if (list === null && parent !== null && parent === memo.parent && memo.countVersion === version) {
     total = memo.count;
   } else {
     total = idx;
     for (let q = el.next; q !== null; q = q.next) {
-      if (q.type === ELEMENT_NODE && (ofType ? sameType(q, el) : list === null || matchList(list, q))) total++;
+      if (q.type === ELEMENT_NODE && (list === null || matchList(list, q))) total++;
     }
-    if (!ofType && list === null) {
+    if (list === null) {
       memo.parent = parent;
       memo.count = total;
       memo.countVersion = version;
     }
   }
   return anb(memo.a, memo.b, total - idx + 1);
+}
+
+function matchNthOfType(memo: NthMemo, el: NodeImpl, fromEnd: boolean): boolean {
+  const parent = el.parent;
+  if (parent === null) return anb(memo.a, memo.b, 1);
+  // Small lists and one-off matches cost less to scan. A single slot bounds the
+  // retained scratch space when a query visits several wide parents.
+  const wide = parent.childCount >= 64;
+  const version = el.doc[$version];
+  if (wide) {
+    if (parent !== memo.parent || version !== memo.version) {
+      memo.parent = parent;
+      memo.version = version;
+      memo.el = null;
+      // Allow two passes' worth of scanning before allocating an index.
+      memo.count = parent.childCount * 2;
+      memo.typeIndices = null;
+    } else if (memo.typeIndices !== null) {
+      return anb(memo.a, memo.b, memo.typeIndices.get(el)!);
+    }
+  }
+  let idx = 1;
+  let scanned = 0;
+  let p = fromEnd ? el.next : el.prev;
+  while (p !== null) {
+    scanned++;
+    if (wide && scanned > memo.count) {
+      const indices = indexSiblingTypes(parent, fromEnd);
+      memo.typeIndices = indices;
+      return anb(memo.a, memo.b, indices.get(el)!);
+    }
+    if (p.type === ELEMENT_NODE && sameType(p, el)) {
+      // Reuse an exact position when the previous match is the nearest sibling
+      // of this type in the counting direction.
+      if (wide && p === memo.el) {
+        idx += memo.index;
+        break;
+      }
+      if (++idx > memo.b && memo.a <= 0) break;
+    }
+    p = fromEnd ? p.next : p.prev;
+  }
+  if (wide) {
+    memo.count -= scanned;
+    // A scan stopped at the upper bound doesn't have the full index.
+    if (memo.a > 0 || idx <= memo.b) {
+      memo.el = el;
+      memo.index = idx;
+    }
+  }
+  return anb(memo.a, memo.b, idx);
+}
+
+function indexSiblingTypes(parent: NodeImpl, fromEnd: boolean): Map<NodeImpl, number> {
+  const indices = new Map<NodeImpl, number>();
+  // Use expanded names: prefixes don't distinguish types, but namespaces do.
+  const byNamespace = new Map<string | null, Map<string, number>>();
+  let p = fromEnd ? parent.last : parent.first;
+  while (p !== null) {
+    if (p.type === ELEMENT_NODE) {
+      const ns = p.ns;
+      let counts = byNamespace.get(ns);
+      if (counts === undefined) byNamespace.set(ns, (counts = new Map()));
+      const name = p.name;
+      const index = (counts.get(name) ?? 0) + 1;
+      counts.set(name, index);
+      indices.set(p, index);
+    }
+    p = fromEnd ? p.prev : p.next;
+  }
+  return indices;
 }
 
 /** https://drafts.csswg.org/selectors-4/#relational */

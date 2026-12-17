@@ -132,6 +132,9 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
 - `dom/table-append` builds 500 rows with five cells each using `insertRow()` and
   `insertCell()`. Clearing the previous rows is untimed.
 - `dom/selector-siblings` checks `:first-child`, `:last-child` and `:only-of-type` on 500 spans.
+- `dom/selector-nth-of-type` checks forward and reverse type indices on 2,000 interleaved
+  siblings after a move. Wide queries count siblings directly at first, then build a temporary
+  index by namespace and local name if repeated scans would do more work.
 - `dom/selector-large` runs `Array.from(container.querySelectorAll("*"))` with 2,000 matches
   to catch slowdowns when a NodeList grows past V8's fast initial index range.
 - `dom/shadow-slot-rename` renames the first of 251 slots (250 distinct names), moving a light child
