@@ -19,10 +19,17 @@ import { connectingRoot } from "../nodes/tree.ts";
 import { attr, classTokensFromValue, prefixFlag, syncStyleAttribute } from "../nodes/attributes.ts";
 import { NodeList } from "../collections/NodeList.ts";
 import { hasAsciiWhitespace } from "../ascii.ts";
-import { firstElementChild, nextElementInTree, treeRoot } from "../nodes/traverse.ts";
+import {
+  firstElementChild,
+  nextElementInTree,
+  nextSkippingChildren,
+  previousInTree,
+  treeRoot,
+} from "../nodes/traverse.ts";
 import { OP_EQUALS, type SelectorList, SelectorParser } from "./parser.ts";
 import {
   type CList,
+  type DescendantHasPlan,
   type Matcher,
   type NthMemo,
   type Test,
@@ -30,6 +37,7 @@ import {
   compileList,
   compiledList,
   commonSubjectTag,
+  descendantHasPlan,
   setScope,
   resetMemos,
   fastShape,
@@ -70,6 +78,8 @@ class Query {
   subjectTag: number;
   /** Known HTML tagId when this selector is solely a bare tag (fast-accept/reject in matches()). */
   bareTag: number;
+  /** Checked lazily on the first full walk, not for first-match or per-element calls. */
+  descendantHas: DescendantHasPlan | null | undefined = undefined;
 
   constructor(list: CList, info: CompileInfo) {
     // This query owns the freshly compiled list. Drop pseudo-elements in place.
@@ -257,6 +267,14 @@ function run(root: NodeImpl, q: Query, out: MatchBuffer | null): NodeImpl | null
   }
   const list = q.list;
   if (list.items.length === 0) return null;
+  // Keep the document's type index when available: it can skip the full walk for sparse subjects.
+  if (out !== null && q.fast === FAST_NONE && (q.subject === null || root.type !== DOCUMENT_NODE)) {
+    if (q.descendantHas === undefined) q.descendantHas = descendantHasPlan(list);
+    if (q.descendantHas !== null) {
+      collectDescendantHas(root, q.descendantHas, out);
+      return null;
+    }
+  }
   let walkRoot = root;
   if (q.idRoot !== "") {
     const r = idRootFor(root, q.idRoot);
@@ -287,6 +305,49 @@ function run(root: NodeImpl, q: Query, out: MatchBuffer | null): NodeImpl | null
   } finally {
     setScope(prevScope);
     if (q.nthMemos !== null) resetMemos(q.nthMemos);
+  }
+}
+
+function collectDescendantHas(root: NodeImpl, plan: DescendantHasPlan, out: MatchBuffer): void {
+  // Only an outermost subject's subtree can contain a useful witness. Those subtrees
+  // are disjoint, so sparse subjects don't make us test unrelated nodes as witnesses.
+  for (let n = firstElementChild(root); n !== null;) {
+    if (n.type === ELEMENT_NODE && plan.subject(n)) {
+      if (n.last !== null) collectHasSubtree(n, plan, out);
+      n = nextSkippingChildren(n, root);
+    } else {
+      n = nextElementInTree(n, root);
+    }
+  }
+}
+
+function collectHasSubtree(root: NodeImpl, plan: DescendantHasPlan, out: MatchBuffer): void {
+  const start = out.count;
+  let last = root;
+  while (last.last !== null) last = last.last;
+
+  // A witness marks only its strict ancestors. In reverse preorder, the
+  // nearest unvisited ancestor carries that fact for the whole path above it.
+  // If we find another witness, its parent is either on that path or below
+  // it: the walk would already have visited any intervening branch's parent.
+  let pending: NodeImpl | null = null;
+  for (let n: NodeImpl | null = last; n !== root && n !== null; n = previousInTree(n, root)) {
+    if (n.type !== ELEMENT_NODE) continue;
+    const parent = n.parent;
+    if (n === pending) {
+      if (plan.subject(n)) out.push(n);
+      pending = parent;
+    } else if (parent !== pending && plan.witness(n)) {
+      pending = parent;
+    }
+  }
+  if (pending === root) out.push(root);
+  // Restore tree order within this subtree. Earlier subtrees are already in order.
+  const items = out.items;
+  for (let i = start, j = out.count - 1; i < j; i++, j--) {
+    const item = items[i];
+    items[i] = items[j];
+    items[j] = item;
   }
 }
 

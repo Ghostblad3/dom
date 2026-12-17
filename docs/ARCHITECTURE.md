@@ -218,6 +218,14 @@ Allocation-free preorder walk: `for (let n = root.first; n !== null; n = nextInT
    profiling is documented in `bench/README.md`).
 6. **No `Proxy` on hot paths** (especially indexed collection access).
 
+`querySelectorAll` can evaluate `subject:has(witness)` in one pass when both compounds use only
+element-local tests (type, namespace, ID, class and attributes). A forward walk finds the
+outermost subjects. Inside each disjoint subject subtree, a reverse walk passes a witness
+match from child to parent, then reverses that segment of the results to restore tree order.
+This avoids rescanning nested subtrees without adding an index or per-node state and skips
+witness tests outside subject subtrees. First-match lookups, queries using the document's type
+index, and other relational selectors keep their regular forward matcher.
+
 ## Memory lifecycle
 
 Verified by `tests/compat/test/leaks`:

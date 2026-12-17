@@ -134,6 +134,10 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
 - `dom/selector-siblings` checks `:first-child`, `:last-child` and `:only-of-type` on 500 spans.
 - `dom/selector-large` runs `Array.from(container.querySelectorAll("*"))` with 2,000 matches
   to catch slowdowns when a NodeList grows past V8's fast initial index range.
+- `dom/selector-has-{nested,flat,dense,sparse}` toggle a marker before each
+  `.panel:has(.marker)` query, bypassing the result cache. The nested case measures overlapping
+  searches; flat checks overhead without overlap; dense returns about 1,000 matches; sparse
+  limits matches to one branch despite markers throughout the tree.
 - `dom/shadow-slot-rename` renames the first of 251 slots (250 distinct names), moving a light child
   between duplicate slots without disturbing the other assignments. Named reassignment indexes
   the first slot of each name, then walks the host's children once instead of once per slot.

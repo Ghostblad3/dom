@@ -1660,6 +1660,35 @@ function matchHas(list: CList, anchor: NodeImpl): boolean {
 
 // --- analysis for fast paths and rule bucketing ------------------------------------------
 
+export interface DescendantHasPlan {
+  subject: Matcher;
+  witness: Matcher;
+}
+
+function isLocalTest(t: Test): boolean {
+  return t.op === O_TYPE || t.op === O_UNIVERSAL_NS || t.op === O_ID || t.op === O_CLASS || t.op === O_ATTR;
+}
+
+/** Split `subject:has(witness)` when both compounds can be tested independently of traversal order. */
+export function descendantHasPlan(list: CList): DescendantHasPlan | null {
+  if (list.items.length !== 1 || list.items[0].last !== 0) return null;
+  const tests = list.items[0].comps[0];
+  let has: Test | null = null;
+  for (let i = 0; i < tests.length; i++) {
+    const t = tests[i];
+    if (t.op === O_HAS && has === null) has = t;
+    else if (!isLocalTest(t)) return null;
+  }
+  if (has === null || has.list!.items.length !== 1) return null;
+  const relative = has.list!.items[0];
+  // A child/sibling relation or a combinator inside the argument could
+  // make the same witness count for one ancestor but not another.
+  if (relative.leading !== C_DESCENDANT || relative.last !== 0) return null;
+  const witness = relative.comps[0];
+  for (let i = 0; i < witness.length; i++) if (!isLocalTest(witness[i])) return null;
+  return { subject: compoundFn(tests.filter((t) => t !== has)), witness: compoundFn(witness) };
+}
+
 /** Rightmost-compound key kinds for rule bucketing / candidate collection. */
 export const KEY_NONE = 0;
 export const KEY_ID = 1;

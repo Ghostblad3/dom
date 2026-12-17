@@ -756,6 +756,38 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
     w.close();
   });
 
+  test("rebuilding :has() results releases old subjects, witnesses and detached query roots", async () => {
+    const w = createWindow();
+    const d = w.document;
+    const root = d.body!;
+    const tracker = new Tracker();
+    const selector = ".panel:has(.marker)";
+    try {
+      (() => {
+        const fixture = `<section class="panel"><div class="panel"><i class="marker"></i></div></section>`;
+        for (let i = 0; i < 32; i++) {
+          root.innerHTML = fixture;
+          const matches = root.querySelectorAll(selector);
+          expect(matches).toHaveLength(2);
+          tracker.track("subject", matches[1]);
+          const witness = tracker.track("witness", root.querySelector(".marker")!);
+          witness.className = "";
+          expect(root.querySelectorAll(selector)).toHaveLength(0);
+
+          const detached = tracker.track("detached root", d.createDocumentFragment());
+          const child = detached.appendChild(d.createElement("main"));
+          child.innerHTML = fixture;
+          expect(detached.querySelectorAll(selector)).toHaveLength(2);
+        }
+        root.replaceChildren();
+        expect(root.querySelectorAll(selector)).toHaveLength(0);
+      })();
+      expect(await tracker.alive()).toEqual({});
+    } finally {
+      w.close();
+    }
+  });
+
   test("reading the base URL does not retain a removed base subtree while the document stays open", async () => {
     const w = createWindow({ url: "https://example.org/" });
     const d = w.document;

@@ -91,6 +91,59 @@ function liveChildren(id: string, count: number, mixed = false): Workload {
   };
 }
 
+function selectorHas(
+  id: string,
+  depth: number,
+  branches: number,
+  distribution: "default" | "dense" | "sparse" = "default",
+): Workload {
+  return {
+    id,
+    title: `Find panels containing a marker (${branches} branches of depth ${depth}, ${distribution}) after an edit`,
+    kind: "dom",
+    iterations: 60,
+    warmup: 15,
+    setup({ document }) {
+      const container = document.createElement("main");
+      document.body.append(container);
+      const matches: unknown[] = [];
+      const marker = document.createElement("i");
+      for (let b = 0; b < branches; b++) {
+        const subjectBranch = b === 0 || distribution !== "sparse";
+        let parent = container;
+        for (let i = 0; i < depth; i++) {
+          const panel = document.createElement("div");
+          panel.className = subjectBranch ? "panel" : "other";
+          parent.append(panel);
+          panel.append(document.createElement("span"));
+          if (b === 0 || distribution === "dense") matches.push(panel);
+          parent = panel;
+        }
+        if (b === 0) parent.append(marker);
+        else if (distribution !== "default") parent.appendChild(document.createElement("i")).className = "marker";
+      }
+      let active = false;
+      return {
+        beforeEach() {
+          active = !active;
+          marker.className = active ? "marker" : "";
+        },
+        run() {
+          return container.querySelectorAll(".panel:has(.marker)");
+        },
+        verify(result: ArrayLike<unknown>) {
+          const offset = active ? 0 : depth;
+          eq(result.length, matches.length - offset, "panel count");
+          for (let i = 0; i < result.length; i++) eq(result[i] === matches[i + offset], true, "panel order");
+        },
+        close() {
+          container.remove();
+        },
+      };
+    },
+  };
+}
+
 export const domWorkloads: Workload[] = [
   {
     id: "dom/shadow-slot-rename",
@@ -610,6 +663,10 @@ export const domWorkloads: Workload[] = [
       };
     },
   },
+  selectorHas("dom/selector-has-nested", 500, 2),
+  selectorHas("dom/selector-has-flat", 1, 1000),
+  selectorHas("dom/selector-has-dense", 1, 1000, "dense"),
+  selectorHas("dom/selector-has-sparse", 3, 1000, "sparse"),
   {
     id: "dom/mutation-query",
     title: "Attribute mutation + selector queries, 250 rows",
