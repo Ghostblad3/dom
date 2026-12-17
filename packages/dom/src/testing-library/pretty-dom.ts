@@ -241,7 +241,7 @@ function escapeHTML(str: string): string {
 }
 
 function printString(val: string, config: PrintConfig): string {
-  if (config.escapeString) {
+  if (config.escapeString && (val.includes('"') || val.includes("\\"))) {
     return '"' + val.replace(/"|\\/g, "\\$&") + '"';
   }
   return '"' + val + '"';
@@ -461,7 +461,7 @@ function makePrintConfig(
         ? HIGHLIGHT_COLORS
         : highlightColors(options.theme),
     escapeString: options.escapeString !== undefined ? options.escapeString : true,
-    indent: min ? "" : new Array(indentWidth + 1).join(" "),
+    indent: min ? "" : indentWidth === 2 ? "  " : new Array(indentWidth + 1).join(" "),
     maxDepth: options.maxDepth !== undefined ? options.maxDepth : Infinity,
     min,
     spacingInner: min ? " " : "\n",
@@ -479,7 +479,8 @@ function formatDOM(
   prettyFormatOptions: Record<string, any>,
   compact = false,
 ): string {
-  const allOptions = { printFunctionName: false, highlight: shouldHighlight(), ...prettyFormatOptions };
+  const allOptions = { printFunctionName: false, highlight: false, ...prettyFormatOptions };
+  if (!Object.hasOwn(prettyFormatOptions, "highlight")) allOptions.highlight = shouldHighlight();
   const effectiveFilter = filterNode ?? filterCommentsAndDefaultIgnoreTagsTags;
   const config = makePrintConfig(allOptions, filterNode === undefined ? null : filterNode);
   if (config === null) {

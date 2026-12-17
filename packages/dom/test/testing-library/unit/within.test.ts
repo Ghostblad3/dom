@@ -2,8 +2,8 @@
  * `within(el)` / `getQueriesForElement(el)` with the default queries builds its object from a
  * literal (src/get-queries-for-element.ts `bindDefaultQueries`). It must be what upstream's
  * reduce builds: a fresh object, upstream's keys in upstream's order, a fresh function bound to
- * the element for each, and it must follow changes to the exported `queries` object. Custom
- * queries are bound into a copy of their object (`bindQueries`), with the same requirements.
+ * the element for each, and it must follow changes to the exported `queries` object. The
+ * same requirements apply when custom queries extend or replace the defaults.
  *
  * Upstream: https://github.com/testing-library/dom-testing-library/blob/main/src/get-queries-for-element.js
  */
@@ -97,7 +97,7 @@ describe("within() — https://github.com/testing-library/dom-testing-library/bl
     expect(keys).toEqual(Object.keys(queries));
   });
 
-  test("custom queries and an initial value still go through upstream's reduce", () => {
+  test("binds custom queries into the supplied initial object", () => {
     const el = document.createElement("div");
     const initial = { existing: 1 } as Record<string, unknown>;
     const out = getQueriesForElement(el, { getByCustom: (c: unknown) => c }, initial as never);
@@ -121,6 +121,35 @@ describe("getQueriesForElement(el, customQueries) — https://github.com/testing
       expect(fn).not.toBe(source[key]);
     }
     expect([ours.whereAmI!(), ours.getByFoo!()]).toEqual([section, section.firstChild]);
+  });
+
+  test("an overridden default and an extra query are bound once, in key order", () => {
+    const el = document.createElement("div");
+    const reads: string[] = [];
+    const extended = {
+      ...queries,
+      get getByRole() {
+        reads.push("role");
+        return (container: unknown) => container;
+      },
+      get getCustom() {
+        reads.push("custom");
+        return (container: unknown) => container;
+      },
+    };
+    const result = getQueriesForElement(el, extended);
+    expect(reads).toEqual(["role", "custom"]);
+    expect(result.getByRole()).toBe(el);
+    expect(result.getCustom()).toBe(el);
+    expect(Object.keys(result)).toEqual(Object.keys(extended));
+  });
+
+  test("a query named __proto__ stays an own property after the default queries", () => {
+    const el = document.createElement("div");
+    const result = getQueriesForElement(el, { ...queries, ["__proto__"]: (container: unknown) => container });
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+    expect(Object.hasOwn(result, "__proto__")).toBe(true);
+    expect(result["__proto__"]()).toBe(el);
   });
 
   test("reads each query off a namespace's getter once, as stock does", () => {

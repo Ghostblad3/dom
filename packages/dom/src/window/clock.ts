@@ -215,6 +215,9 @@ export class VirtualClock {
   declare refCount: number;
   declare hostTimer: ReturnType<typeof setTimeout> | null;
   declare hostDue: number;
+  /** The timer that armed a transferable host wakeup, and the clock offset when it did. */
+  private hostId = 0;
+  private hostOffset = 0;
   /** Whether hostTimer is ref'd (a new host timer starts ref'd), so updateHostRef calls Node only on a change. */
   declare hostRefd: boolean;
   declare continuation: boolean;
@@ -442,13 +445,19 @@ export class VirtualClock {
     // Off-heap timers still belong to the clock and clearAll() must be able to find them.
     this.byId.set(record.id, record);
     if (record.index !== -1) {
+      // setTimeout(...).unref() can keep the wakeup it just armed. A change
+      // in virtual time or a refresh makes the old native deadline unusable.
+      if (delay > 1 && record.id === this.hostId && this.skipped === this.hostOffset && record.due === this.hostDue) {
+        record.real = this.hostTimer;
+        this.hostTimer = null;
+        this.hostId = 0;
+      }
       this.remove(record);
       this.armHost();
     }
     record.realDue = realNow() + delay;
-    const real = hostSetTimeout(() => this.fireReal(record), delay) as unknown as { unref?(): void };
-    real.unref?.();
-    record.real = real as unknown as ReturnType<typeof setTimeout>;
+    record.real ??= hostSetTimeout(this.fireReal, delay, record);
+    record.real.unref?.();
   }
 
   toVirtualTrack(record: TimerRecord): void {
@@ -461,13 +470,13 @@ export class VirtualClock {
     this.kickDriver();
   }
 
-  fireReal(record: TimerRecord): void {
+  fireReal = (record: TimerRecord): void => {
     record.real = null;
     if (this.disposed || !this.byId.has(record.id)) return;
     if (record.repeat) this.toRealTrack(record, record.delay);
     else this.complete(record);
     record.invoke();
-  }
+  };
 
   private complete(record: TimerRecord): void {
     // The numeric index also lists internal tasks (byId builds it from the heap): drop every
@@ -552,9 +561,22 @@ export class VirtualClock {
     }
     if (this.hostTimer !== null) hostClearTimeout(this.hostTimer);
     this.hostDue = first.due;
-    this.hostTimer = hostSetTimeout(this.onHostTimer, Math.max(0, first.due - this.now()));
+    this.hostTimer = this.createHostTimer(first);
     this.hostRefd = true;
     this.updateHostRef();
+  }
+
+  private createHostTimer(first: TimerRecord): ReturnType<typeof setTimeout> {
+    const delay = Math.max(0, first.due - this.now());
+    // Pass only the id so a cleared timer can't keep its callback alive.
+    // Within Node's 1 ms minimum, unref needs a fresh timeout anyway.
+    if (delay > 1 && this.skip) {
+      this.hostId = first.id;
+      this.hostOffset = this.skipped;
+      return hostSetTimeout(this.onHostTimer, delay, first.id);
+    }
+    this.hostId = 0;
+    return hostSetTimeout(this.onHostTimer, delay);
   }
 
   updateHostRef(): void {
@@ -570,7 +592,13 @@ export class VirtualClock {
     this.fireNext();
   };
 
-  onHostTimer = (): void => {
+  onHostTimer = (id?: number): void => {
+    // A timer handed to an unref'd handle no longer drives the heap.
+    if (id !== undefined && id !== this.hostId) {
+      const record = this.indexed?.get(id);
+      if (record !== undefined && record.real !== null) this.fireReal(record);
+      return;
+    }
     lastLoopTurn = realNow();
     this.hostTimer = null;
     this.hostDue = Infinity;

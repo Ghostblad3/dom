@@ -140,14 +140,9 @@ export function runAction<K extends Action>(
   instance: Instance,
   name: K,
   args: Parameters<UserEventApi[K]>,
-  impl?: UserEventApi[K],
 ): ReturnType<UserEventApi[K]>
-export function runAction(
-  instance: Instance,
-  name: Action,
-  args: unknown[],
-  impl = instance[name],
-) {
+export function runAction(instance: Instance, name: Action, args: unknown[]) {
+  const impl = instance[name]
   setLevelRef(instance, ApiLevel.Call)
   const run = () =>
     wrapAsync(() => {
@@ -165,16 +160,6 @@ export function runAction(
   )
 }
 
-function wrapAndBindImpl(instance: Instance, name: Action) {
-  const impl = userEventApi[name]
-  // A computed key preserves the implementation name without defineProperty.
-  return {
-    [impl.name]: function (...args: Parameters<UserEventApi[Action]>) {
-      return runAction(instance, name, args, impl)
-    },
-  }[impl.name]!
-}
-
 // The pending wait needs the instance and result. Keeping its callback outside the API
 // wrapper lets the caller's arguments be collected while a long-running action is pending.
 function waitAfterAction(instance: Instance, result: Promise<unknown>) {
@@ -184,18 +169,7 @@ function waitAfterAction(instance: Instance, result: Promise<unknown>) {
   })
 }
 
-/**
- * The API's names in upstream's key order (`{...apis, setup}`), and a template each setup()
- * clones. The implementations are read at each setup(), as upstream's spread of `userEventApi` does.
- * The methods stay eager, bound per setup(): they are own enumerable properties, so destructuring,
- * spreading and Object.keys see them (prototype getters would not). They are most of the ~2.3 µs a
- * warm setup() costs.
- */
 const API_NAMES = Object.keys(userEventApi) as Action[]
-const API_TEMPLATE: Record<string, unknown> = {
-  ...Object.fromEntries(API_NAMES.map(name => [name, undefined])),
-  setup: undefined,
-}
 
 const $system = Symbol('system')
 
@@ -220,8 +194,16 @@ const instanceProto: object = Object.create(userEventApi, {
   },
 })
 
-function createSession(config: Config, system?: System): Instance {
-  const instance = Object.create(instanceProto) as Instance & {
+// Direct calls use the live API. Bound sessions share the original methods
+// and shadow only the ones that changed before setup().
+const sessionProto = {__proto__: instanceProto, ...userEventApi}
+
+function createSession(
+  config: Config,
+  system?: System,
+  proto = instanceProto,
+): Instance {
+  const instance = Object.create(proto) as Instance & {
     [$system]: System | undefined
   }
   instance.config = config
@@ -232,15 +214,35 @@ function createSession(config: Config, system?: System): Instance {
 }
 
 export function createInstance(config: Config, system?: System) {
-  const instance = createSession(config, system)
-  const api = {...API_TEMPLATE}
-  for (let i = 0; i < API_NAMES.length; i++) {
-    const name = API_NAMES[i]
-    api[name] = wrapAndBindImpl(instance, name)
+  const instance = createSession(config, system, sessionProto)
+  // The literal names each wrapper and lets them share a single closure.
+  const api: UserEvent = {
+    click: (...args) => runAction(instance, 'click', args),
+    dblClick: (...args) => runAction(instance, 'dblClick', args),
+    tripleClick: (...args) => runAction(instance, 'tripleClick', args),
+    hover: (...args) => runAction(instance, 'hover', args),
+    unhover: (...args) => runAction(instance, 'unhover', args),
+    tab: (...args) => runAction(instance, 'tab', args),
+    keyboard: (...args) => runAction(instance, 'keyboard', args),
+    copy: (...args) => runAction(instance, 'copy', args),
+    cut: (...args) => runAction(instance, 'cut', args),
+    paste: (...args) => runAction(instance, 'paste', args),
+    pointer: (...args) => runAction(instance, 'pointer', args),
+    clear: (...args) => runAction(instance, 'clear', args),
+    deselectOptions: (...args) => runAction(instance, 'deselectOptions', args),
+    selectOptions: (...args) => runAction(instance, 'selectOptions', args),
+    type: (...args) => runAction(instance, 'type', args),
+    upload: (...args) => runAction(instance, 'upload', args),
+    setup: setupSub.bind(instance),
   }
-  api.setup = setupSub.bind(instance)
 
-  return {instance, api: api as unknown as UserEvent}
+  for (const key of API_NAMES) {
+    const impl = userEventApi[key]
+    if (impl !== instance[key]) Reflect.set(instance, key, impl)
+    const name = impl.name
+    if (name !== key) Object.defineProperty(api[key], 'name', {value: name})
+  }
+  return {instance, api}
 }
 
 function getDocument(

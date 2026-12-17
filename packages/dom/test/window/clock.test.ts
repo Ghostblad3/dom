@@ -921,6 +921,36 @@ describe("Node's Timeout semantics — https://nodejs.org/api/timers.html#class-
     g.clearTimeout(early);
   });
 
+  test("unref hands the armed deadline to just that timer and promotes the next one", () => {
+    const g = setup(true);
+    const clock = installed!.clock;
+    const first = g.setTimeout(() => {}, 1_000);
+    const host = clock.hostTimer;
+    const next = g.setTimeout(() => {}, 2_000);
+    first.unref();
+    expect(clock.byId.get(+first)!.real).toBe(host);
+    expect(clock.hostTimer).not.toBe(host);
+    expect(clock.heap[0].handle).toBe(next);
+    g.clearTimeout(+first);
+    expect(clock.size).toBe(1);
+    expect(clock.heap[0].handle).toBe(next);
+  });
+
+  test("a jump in virtual time invalidates the native deadline before unref", () => {
+    const g = setup(true);
+    const clock = installed!.clock;
+    const handle = g.setTimeout(() => {}, 10_000);
+    const host = clock.hostTimer;
+    expect(clock.skipIdle(9_000)).toBe(true);
+    handle.unref();
+    const record = clock.byId.get(+handle)!;
+    expect(record.real).not.toBe(host);
+    expect(record.realDue - performance.now()).toBeLessThan(1_100);
+    handle.ref();
+    expect(clock.heap[0]).toBe(record);
+    expect(record.real).toBeNull();
+  });
+
   test("refresh() does nothing on a cleared timer or after the clock is disposed", async () => {
     const g = setup(false);
     let fired = 0;

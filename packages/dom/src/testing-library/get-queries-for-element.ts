@@ -12,44 +12,36 @@ type FuncMap = Record<string, (...args: any[]) => any>;
  * @returns object of functions bound to container
  */
 export function getQueriesForElement(element: any, queries: FuncMap = defaultQueries, initialValue?: FuncMap): any {
-  if (initialValue === undefined) {
-    if (queries === defaultQueries && hasDefaultKeys(queries)) return bindDefaultQueries(queries, element);
-    return bindQueries(queries, element);
+  const keys = Object.keys(queries);
+  let start = 0;
+  let helpers = initialValue;
+  if (helpers === undefined) {
+    if (hasDefaultPrefix(keys)) {
+      // MUI's createRenderer adds a few queries after the 48 defaults. The
+      // literal binds the prefix in order, including any replaced functions.
+      helpers = bindDefaultQueries(queries, element);
+      start = DEFAULT_KEYS.length;
+    } else {
+      // A spread copy keeps large custom sets out of dictionary mode. Read
+      // from the copy so a module namespace's getters run only once.
+      helpers = { ...queries };
+      queries = helpers;
+    }
   }
-  return Object.keys(queries).reduce((helpers, key) => {
-    const fn = queries[key];
-    helpers[key] = fn.bind(null, element);
-    return helpers;
-  }, initialValue);
-}
-
-// Ours: custom queries (MUI's createRenderer passes `{ ...queries, ...customQueries }` to every
-// render) are bound into a spread copy of their object. Stored into `{}` one computed key at a
-// time, ~50 queries leave upstream's object in V8's dictionary mode, and render() copies its result
-// out of it the slow way; the copy keeps fast properties. It has the keys in Object.keys order
-// already, so each store replaces a value, and a getter (a module namespace's) runs once. It would
-// also keep enumerable symbol keys, unbound, which upstream leaves out: query objects have none.
-
-function bindQueries(q: FuncMap, element: any): FuncMap {
-  const helpers = { ...q };
-  const keys = Object.keys(helpers);
-  for (let i = 0; i < keys.length; i++) helpers[keys[i]] = helpers[keys[i]].bind(null, element);
+  for (let i = start; i < keys.length; i++) {
+    const key = keys[i];
+    helpers[key] = queries[key].bind(null, element);
+  }
   return helpers;
 }
 
-// Ours: `within(el)` / `render()` with the default queries build the same object (a fresh one,
-// the same keys in the same order, a fresh bound function each) from an object literal: the
-// reduce's 48 computed-key reads and stores were ~1.8 µs of a ~2 µs within(), 10x the query
-// usually called on it. The exported `queries` object can be changed (as upstream's CommonJS
-// one can); the literal is used only while its keys are exactly these, values read per call.
-
 const DEFAULT_KEYS = Object.keys(defaultQueries);
 
-function hasDefaultKeys(q: FuncMap): boolean {
-  const keys = Object.keys(q);
-  if (keys.length !== DEFAULT_KEYS.length) return false;
-  for (let i = 0; i < keys.length; i++) if (keys[i] !== DEFAULT_KEYS[i]) return false;
-  return true;
+function hasDefaultPrefix(keys: string[]): boolean {
+  if (keys.length < DEFAULT_KEYS.length) return false;
+  for (let i = 0; i < DEFAULT_KEYS.length; i++) if (keys[i] !== DEFAULT_KEYS[i]) return false;
+  // Spread creates an own property for this name. Assignment would use the prototype setter.
+  return keys.length === DEFAULT_KEYS.length || !keys.includes("__proto__", DEFAULT_KEYS.length);
 }
 
 function bindDefaultQueries(q: FuncMap, element: any): FuncMap {

@@ -5,7 +5,7 @@
  * UI Events — mousemove: https://w3c.github.io/uievents/#event-type-mousemove
  */
 import {createWindow, HTMLElement, type CustomElementRegistry} from '@ctrl/dom'
-import {beforeEach, describe, expect, test} from 'vitest'
+import {beforeEach, describe, expect, test, vi} from 'vitest'
 import type {
   Document,
   Event,
@@ -29,6 +29,26 @@ beforeEach(() => {
   document = window.document as unknown as Document
   user = createInstance(createConfig({document, writeToClipboard: false})).api
   return () => window.close()
+})
+
+test('session methods have the API key order and keep their implementation when destructured', async () => {
+  const {userEventApi} = await import('../../../src/user-event/setup/api.ts')
+  expect(Object.keys(user)).toEqual([...Object.keys(userEventApi), 'setup'])
+  const {click} = user
+  const button = document.createElement('button')
+  document.body.appendChild(button)
+  const replacement = vi
+    .spyOn(userEventApi, 'click')
+    .mockResolvedValue(undefined)
+  try {
+    const next = user.setup({})
+    await click(button)
+    expect(replacement).not.toHaveBeenCalled()
+    await next.click(button)
+    expect(replacement).toHaveBeenCalledOnce()
+  } finally {
+    replacement.mockRestore()
+  }
 })
 
 describe('The cut action — https://w3c.github.io/clipboard-apis/#the-cut-action', () => {
