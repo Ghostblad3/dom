@@ -4,7 +4,7 @@
  * A CSSOM write updates the style attribute ("update style attribute for"). @ctrl/dom defers
  * serializing the declaration block into the attribute record until something reads the
  * attribute's value (css/CSSStyleDeclaration.ts `_changed`, nodes/attributes.ts
- * `syncStyleAttribute`), unless a MutationObserver or a custom element could observe the change.
+ * `syncStyleAttribute`), except when a custom element could observe the change.
  * Every way of reading the attribute has to give the value an eager implementation would: each
  * test here reads it once after the first writes and again after a later write, when the record
  * holds an older serialization.
@@ -41,8 +41,7 @@ function windows(): Array<[name: string, window: any]> {
   ];
 }
 
-// The serialization is deferred only while no MutationObserver is observing, in any window: a
-// test that left one observing would turn every later test here into a test of the eager path.
+// Guard against leaked registrations between tests.
 beforeEach(() => {
   expect(activeObservers, "MutationObservers still observing from an earlier test").toBe(0);
 });
@@ -525,6 +524,79 @@ describe("update style attribute for — https://drafts.csswg.org/cssom/#update-
 });
 
 describe("observers of the attribute — https://dom.spec.whatwg.org/#queue-an-attribute-mutation-record", () => {
+  test("unrelated observers leave styles lazy until a matching registration, even across removal", () => {
+    const window: any = createWindow();
+    const parent = window.document.body;
+    const el = parent.appendChild(window.document.createElement("div"));
+    const sibling = parent.appendChild(window.document.createElement("div"));
+    const observer = new window.MutationObserver(() => {});
+    try {
+      observer.observe(sibling, { attributes: true, subtree: true });
+      observer.observe(parent, { childList: true, subtree: true, attributeFilter: ["class"] });
+      el.style.color = "red";
+      el.style.marginTop = "4px";
+      expectDirtyStyle(el);
+      expect(observer.takeRecords()).toHaveLength(0);
+
+      observer.observe(parent, { subtree: true, attributeFilter: ["style"], attributeOldValue: true });
+      el.style.color = "blue";
+      el.remove();
+      // The transient registration still observes the detached element until delivery.
+      el.style.removeProperty("margin-top");
+      expect(observer.takeRecords().map((r: MutationRecord) => [r.attributeName, r.oldValue])).toEqual([
+        ["style", FIRST],
+        ["style", SECOND],
+      ]);
+    } finally {
+      observer.disconnect();
+      window.close();
+    }
+  });
+
+  test("only observers requesting old values receive them, even with overlapping registrations", () => {
+    const window: any = createWindow();
+    const parent = window.document.body;
+    const el = parent.appendChild(window.document.createElement("div"));
+    const records = new window.MutationObserver(() => {});
+    const history = new window.MutationObserver(() => {});
+    try {
+      records.observe(el, { attributes: true });
+      el.style.color = "red";
+      expectDirtyStyle(el);
+      history.observe(el, { attributes: true });
+      history.observe(parent, { subtree: true, attributeOldValue: true });
+      el.style.marginTop = "4px";
+      el.style.color = "blue";
+      expectDirtyStyle(el);
+      expect(records.takeRecords().map((r: MutationRecord) => r.oldValue)).toEqual([null, null, null]);
+      expect(history.takeRecords().map((r: MutationRecord) => r.oldValue)).toEqual(["color: red;", FIRST]);
+      expect(el.getAttribute("style")).toBe(SECOND);
+    } finally {
+      records.disconnect();
+      history.disconnect();
+      window.close();
+    }
+  });
+
+  test("cssText conversion can start observing before the write", () => {
+    const window: any = createWindow();
+    const el = window.document.createElement("div");
+    const observer = new window.MutationObserver(() => {});
+    try {
+      el.style.cssText = FIRST;
+      el.style.cssText = {
+        toString() {
+          observer.observe(el, { attributeOldValue: true });
+          return SECOND;
+        },
+      };
+      expect(observer.takeRecords().map((r: MutationRecord) => r.oldValue)).toEqual([FIRST]);
+    } finally {
+      observer.disconnect();
+      window.close();
+    }
+  });
+
   /** Records of an observer that starts observing `el` only after its first style writes. */
   function observeAfterWrites(
     change: (el: any) => void,

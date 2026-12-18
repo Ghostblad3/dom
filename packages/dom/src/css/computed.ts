@@ -55,7 +55,7 @@ export class CSSComputedStyleDeclaration extends CSSStyleDeclaration {
     return computedValue(this[$el], String(property), this[$pseudo]);
   }
 
-  override _getNamed(_name: string, canonical: string): string {
+  override _getNamed(canonical: string): string {
     if (this[$pseudo] === INVALID) return "";
     return computedValueCanonical(this[$el], canonical, this[$pseudo]);
   }

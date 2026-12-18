@@ -470,10 +470,14 @@ Checking canonical values before the memo cost more than the hits it replaced. A
 `interactions` profiles, React style writes took 685 ms after the append change and 406 ms
 after shorthand caching.
 
-Since 2026-11-29 unobservable writes set `F_STYLE_DIRTY` and defer serialization to a `style`
-attribute value read (`syncStyleAttribute` in nodes/attributes.ts). An active MutationObserver
-or a custom element can observe the change. On 2026-10-26 this was dropped because ~20 files
-read records directly. Now nodes/attributes.ts lookups synchronize themselves and
+Inline style writes set `F_STYLE_DIRTY` and defer serialization until something reads the
+`style` attribute value (`syncStyleAttribute` in nodes/attributes.ts). Only custom elements
+serialize the new value eagerly for `attributeChangedCallback`. Matching `MutationObserver`
+registrations still receive records. A write snapshots the previous text only if a matching
+registration requests `attributeOldValue`.
+
+We dropped lazy serialization on 2026-10-26 because about 20 files read records directly.
+Since 2026-11-29, nodes/attributes.ts lookups synchronize themselves and
 `NodeImpl.attrs` value readers (serialization, clone, isEqualNode, selector attribute matchers,
 `inspect`, custom element upgrades, Testing Library's `prettyDOM`) synchronize first.
 packages/dom/test/css/lazy-style-attribute.test.ts checks every read after a write. Add every

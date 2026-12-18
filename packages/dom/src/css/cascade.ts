@@ -61,14 +61,20 @@ import {
   CSSStyleRule,
   CSSStyleSheet,
   CSSSupportsRule,
+  HOT_CONTAINING_BLOCK,
+  HOT_CONTENT_VISIBILITY,
+  HOT_DIRECTION,
   HOT_DISPLAY,
   HOT_DISPLAY_NONE,
+  HOT_LAYOUT,
+  HOT_MARGIN,
+  HOT_OVERFLOW,
   HOT_OPACITY,
   HOT_POINTER_EVENTS,
   HOT_VISIBILITY,
   type CSSRule,
 } from "./cssom.ts";
-import { DeclBlock, parseDeclBlock } from "./declarations.ts";
+import { DeclBlock, nameBit, parseDeclBlock } from "./declarations.ts";
 import { evaluateMediaQueryList, type MediaEnvironment, DEFAULT_MEDIA_ENV } from "./media.ts";
 import { mediaEnvironment } from "../window/media.ts";
 import { canonicalPropertyName, isCustomPropertyName, propertyInfo } from "./properties.ts";
@@ -81,6 +87,7 @@ import {
   serializeCascadeShorthand,
   serializeShorthand,
   MULTI_LAYER,
+  shorthandFamily,
 } from "./shorthands.ts";
 import { computeColor } from "./colors.ts";
 import {
@@ -2111,10 +2118,22 @@ function plain(el: NodeImpl): boolean {
   return (el.flags & F_HAS_STYLE_ATTR) === 0 && !sheetsApplyTo(el);
 }
 
-/** Computed `position` (no record allocation for elements without author styles: the UA sheet sets none). */
-export function computedPosition(el: NodeImpl): string {
-  if (plain(el)) return "static";
-  return computedValueOf(styleRecord(el), "position");
+// These layout properties have no UA declarations and compute to their specified
+// value. The cascade still resolves variables, CSS-wide keywords and pending shorthands.
+const ALL_BIT = nameBit("all");
+
+function inlineLayoutValue(el: NodeImpl, prop: string, initial: string): string | null {
+  const block = inlineBlock(el);
+  if (block === null) return initial;
+  if ((block.plainMask & ALL_BIT) !== 0 && block.indexOf("all") !== -1) return null;
+  return specifiedOrInitial(block, prop, initial);
+}
+
+function specifiedOrInitial(block: DeclBlock, prop: string, initial: string): string | null {
+  const i = block.indexOf(prop);
+  if (i === -1) return initial;
+  const value = block.values[i];
+  return isCSSWideKeyword(value) || containsVar(value) ? null : value;
 }
 
 const SIMPLE_DISPLAY = new Set([
@@ -2256,6 +2275,12 @@ function mainRuleIndex(el: NodeImpl): RuleIndex | null | undefined {
   return ruleIndexFor(css.main, el.doc);
 }
 
+/** A shadow sheet or any declaration in this group requires the full cascade. */
+function sheetsDeclare(el: NodeImpl, mask: number): boolean {
+  const idx = mainRuleIndex(el);
+  return idx !== null && (idx === undefined || (idx.hotProps & mask) !== 0);
+}
+
 /** True when `el`'s inline style declares `prop` or `all`. */
 function inlineDeclares(el: NodeImpl, prop: string): boolean {
   if ((el.flags & F_HAS_STYLE_ATTR) === 0) return false;
@@ -2285,21 +2310,31 @@ export function isDisplayNone(el: NodeImpl): boolean {
   return computeDisplay(styleRecord(el)) === "none";
 }
 
-/** boxFacts bits: own computed display is none; own computed position is not static. */
 export const BOX_DISPLAY_NONE = 1;
 export const BOX_POSITIONED = 2;
+export const BOX_POSITION_FIXED = 4;
 
-/**
- * Own `display: none` and non-static `position` of `el` from one style record lookup
- * (offsetParent reads both for every ancestor). `sheets` is sheetsApplyTo(el).
- */
+function positionBits(position: string): number {
+  if (position === "static") return 0;
+  return position === "fixed" ? BOX_POSITIONED | BOX_POSITION_FIXED : BOX_POSITIONED;
+}
+
+/** The same rule index covers the whole offsetParent walk unless a shadow sheet is present. */
+export function sheetsAffectBoxFacts(el: NodeImpl): boolean {
+  return sheetsDeclare(el, HOT_DISPLAY | HOT_LAYOUT);
+}
+
+/** Read display and position together, including the fixed-position check on the target. */
 export function boxFacts(el: NodeImpl, sheets: boolean): number {
-  if (!sheets && (el.flags & F_HAS_STYLE_ATTR) === 0) return uaDisplay(el) === "none" ? BOX_DISPLAY_NONE : 0;
+  if (!sheets) {
+    if ((el.flags & F_HAS_STYLE_ATTR) === 0) return uaDisplay(el) === "none" ? BOX_DISPLAY_NONE : 0;
+    const position = inlineLayoutValue(el, "position", "static");
+    if (position !== null && !inlineDeclares(el, "display")) {
+      return (uaDisplay(el) === "none" ? BOX_DISPLAY_NONE : 0) | positionBits(position);
+    }
+  }
   const rec = styleRecord(el);
-  return (
-    (computeDisplay(rec) === "none" ? BOX_DISPLAY_NONE : 0) |
-    (computedValueOf(rec, "position") !== "static" ? BOX_POSITIONED : 0)
-  );
+  return (computeDisplay(rec) === "none" ? BOX_DISPLAY_NONE : 0) | positionBits(computedValueOf(rec, "position"));
 }
 
 /** The element or an ancestor (flat-tree-ish: through shadow hosts) is display:none. */
@@ -2440,13 +2475,42 @@ const UA_STYLED_PROPS = new Set([
   "visibility",
 ]);
 
-function plainDirection(el: NodeImpl): string | null {
+/** No sheet declares direction. Inline direction can still override the UA. `all` excludes it. */
+function inlineDirection(el: NodeImpl): string {
   for (let n: NodeImpl | null = el; n !== null; n = inheritanceParent(n)) {
-    if ((n.flags & F_HAS_STYLE_ATTR) !== 0) return null;
+    const block = inlineBlock(n);
+    if (block !== null && block.indexOf("direction") !== -1) return computedValueOf(styleRecord(n), "direction");
     const d = uaDirection(n);
     if (d !== "") return d;
   }
   return "ltr";
+}
+
+const OVERFLOW_FAMILY = shorthandFamily("overflow-x");
+const OVERFLOW_PENDING = nameBit("overflow") | ALL_BIT;
+const MARGIN_FAMILY = shorthandFamily("margin-top");
+const MARGIN_PENDING = nameBit("margin") | ALL_BIT;
+
+function inlineOverflow(el: NodeImpl, prop: string): string | null {
+  const block = inlineBlock(el);
+  if (block === null) return "visible";
+  if ((block.plainMask & OVERFLOW_PENDING) !== 0 && (block.indexOf("overflow") !== -1 || block.indexOf("all") !== -1))
+    return null;
+  if ((block.families & OVERFLOW_FAMILY) === 0) return "visible";
+  if (prop !== "overflow") return specifiedOrInitial(block, prop, "visible");
+  const x = specifiedOrInitial(block, "overflow-x", "visible");
+  const y = specifiedOrInitial(block, "overflow-y", "visible");
+  if (x === null || y === null) return null;
+  return x === y ? x : x + " " + y;
+}
+
+function inlineMargin(el: NodeImpl, prop: string): string | null {
+  const block = inlineBlock(el);
+  if (block === null) return "0px";
+  if ((block.plainMask & MARGIN_PENDING) !== 0 && (block.indexOf("margin") !== -1 || block.indexOf("all") !== -1))
+    return null;
+  if ((block.families & MARGIN_FAMILY) === 0) return "0px";
+  return specifiedOrInitial(block, prop, "0px");
 }
 
 function pseudoKind(pseudo: string | null | undefined): number {
@@ -2466,32 +2530,74 @@ export function computedValueCanonical(el: NodeImpl, prop: string, pseudo?: stri
   const kind = pseudoKind(pseudo);
   if (kind === -1) return "";
   if (kind === PSEUDO_NONE) {
-    if (prop === "display") return computedDisplay(el);
-    if (prop === "visibility") return computedVisibility(el);
-    if (prop === "pointer-events") return pointerEvents(el);
-    if (prop === "opacity" && !inlineDeclares(el, "opacity")) {
-      const idx = mainRuleIndex(el);
-      if (
-        idx !== undefined &&
-        (idx === null || idx.opacityBuckets === null || !bucketsMayMatch(idx.opacityBuckets, el))
-      )
-        return "1";
+    let value: string | null = null;
+    switch (prop) {
+      case "display":
+        return computedDisplay(el);
+      case "visibility":
+        return computedVisibility(el);
+      case "pointer-events":
+        return pointerEvents(el);
+      case "direction":
+        if (!sheetsDeclare(el, HOT_DIRECTION)) return inlineDirection(el);
+        break;
+      case "opacity": {
+        if (inlineDeclares(el, prop)) break;
+        const idx = mainRuleIndex(el);
+        if (
+          idx !== undefined &&
+          (idx === null || idx.opacityBuckets === null || !bucketsMayMatch(idx.opacityBuckets, el))
+        )
+          return "1";
+        break;
+      }
+      // These layout properties neither inherit nor have UA rules. When sheets cannot
+      // set them, check the inline block before falling back to the cascade.
+      case "content-visibility":
+        if (!sheetsDeclare(el, HOT_CONTENT_VISIBILITY)) value = inlineLayoutValue(el, prop, "visible");
+        break;
+      case "overflow":
+      case "overflow-x":
+      case "overflow-y":
+        if (!sheetsDeclare(el, HOT_OVERFLOW)) value = inlineOverflow(el, prop);
+        break;
+      case "margin-top":
+      case "margin-right":
+      case "margin-bottom":
+      case "margin-left":
+        if (!sheetsDeclare(el, HOT_MARGIN)) value = inlineMargin(el, prop);
+        break;
+      case "width":
+      case "height":
+      case "scrollbar-gutter":
+        if (!sheetsDeclare(el, HOT_LAYOUT)) value = inlineLayoutValue(el, prop, "auto");
+        break;
+      case "position":
+        if (!sheetsDeclare(el, HOT_LAYOUT)) value = inlineLayoutValue(el, prop, "static");
+        break;
+      case "will-change":
+      case "transform":
+      case "translate":
+      case "scale":
+      case "rotate":
+      case "perspective":
+      case "backdrop-filter":
+      case "filter":
+      case "contain":
+        if (!sheetsDeclare(el, HOT_CONTAINING_BLOCK)) {
+          value = inlineLayoutValue(el, prop, prop === "will-change" ? "auto" : "none");
+        }
+        break;
+      default:
+        if (plain(el)) value = plainValue(el, prop);
     }
-    if (prop === "content-visibility" && mainRuleIndex(el) === null && !inlineDeclares(el, "content-visibility")) {
-      return "visible";
-    }
-    if (plain(el)) {
-      const value = plainValue(el, prop);
-      if (value !== null) return value;
-    }
+    if (value !== null) return value;
   }
   return computedValueOf(recordFor(el, kind), prop);
 }
 
 /** Null requests the full cascade. Inherited values can skip every unstyled ancestor. */
 function plainValue(el: NodeImpl, prop: string): string | null {
-  if (prop === "overflow") return "visible";
-  if (prop === "direction") return plainDirection(el);
   if (borderStyleFor(prop) !== null) return "0px";
   if (isCustomPropertyName(prop)) return styledAncestorValue(el, prop) ?? "";
   if (PENDING_LONGHANDS.has(prop) || UA_STYLED_PROPS.has(prop)) return null;

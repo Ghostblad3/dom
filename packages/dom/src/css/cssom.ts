@@ -851,9 +851,60 @@ export const HOT_DISPLAY_NONE = 2;
 export const HOT_VISIBILITY = 4;
 export const HOT_POINTER_EVENTS = 8;
 export const HOT_OPACITY = 16;
-export const HOT_ALL = HOT_DISPLAY | HOT_DISPLAY_NONE | HOT_VISIBILITY | HOT_POINTER_EVENTS | HOT_OPACITY;
+export const HOT_LAYOUT = 32;
+export const HOT_CONTENT_VISIBILITY = 64;
+export const HOT_DIRECTION = 128;
+export const HOT_CONTAINING_BLOCK = 256;
+export const HOT_MARGIN = 512;
+export const HOT_OVERFLOW = 1024;
+export const HOT_ALL =
+  HOT_MARGIN |
+  HOT_OVERFLOW |
+  HOT_CONTAINING_BLOCK |
+  HOT_LAYOUT |
+  HOT_CONTENT_VISIBILITY |
+  HOT_DIRECTION |
+  HOT_DISPLAY |
+  HOT_DISPLAY_NONE |
+  HOT_VISIBILITY |
+  HOT_POINTER_EVENTS |
+  HOT_OPACITY;
 
-const HOT_PROP_RE = /(?:^|[;\s{])(display|visibility|pointer-events|opacity|all)\s*:/gi;
+// The raw declaration scan and parsed blocks must recognize the same properties.
+// A group bit only rules out a shortcut, so related properties can share one bit.
+const HOT_PROPERTIES = new Map<string, number>([
+  ["display", HOT_DISPLAY],
+  ["visibility", HOT_VISIBILITY],
+  ["pointer-events", HOT_POINTER_EVENTS],
+  ["opacity", HOT_OPACITY],
+  ["direction", HOT_DIRECTION],
+  ["content-visibility", HOT_CONTENT_VISIBILITY],
+  ["margin", HOT_MARGIN],
+  ["margin-left", HOT_MARGIN],
+  ["margin-right", HOT_MARGIN],
+  ["margin-top", HOT_MARGIN],
+  ["margin-bottom", HOT_MARGIN],
+  ["width", HOT_LAYOUT],
+  ["height", HOT_LAYOUT],
+  ["position", HOT_LAYOUT],
+  ["overflow", HOT_OVERFLOW],
+  ["overflow-x", HOT_OVERFLOW],
+  ["overflow-y", HOT_OVERFLOW],
+  ["scrollbar-gutter", HOT_LAYOUT],
+  ["transform", HOT_CONTAINING_BLOCK],
+  ["translate", HOT_CONTAINING_BLOCK],
+  ["scale", HOT_CONTAINING_BLOCK],
+  ["rotate", HOT_CONTAINING_BLOCK],
+  ["perspective", HOT_CONTAINING_BLOCK],
+  ["backdrop-filter", HOT_CONTAINING_BLOCK],
+  ["filter", HOT_CONTAINING_BLOCK],
+  ["will-change", HOT_CONTAINING_BLOCK],
+  ["contain", HOT_CONTAINING_BLOCK],
+  ["-webkit-transform", HOT_CONTAINING_BLOCK],
+  ["-webkit-perspective", HOT_CONTAINING_BLOCK],
+  ["-webkit-filter", HOT_CONTAINING_BLOCK],
+]);
+const HOT_PROP_RE = new RegExp(String.raw`(?:^|[;\s{])(all|${[...HOT_PROPERTIES.keys()].join("|")})\s*:`, "gi");
 
 function displayValueMayBeNone(raw: string): boolean {
   const v = raw.trim().toLowerCase();
@@ -895,9 +946,7 @@ export function blockHotPropMask(block: DeclBlock): number {
     if (name === "display") {
       mask |= HOT_DISPLAY;
       if (displayValueMayBeNone(values[i])) mask |= HOT_DISPLAY_NONE;
-    } else if (name === "visibility") mask |= HOT_VISIBILITY;
-    else if (name === "pointer-events") mask |= HOT_POINTER_EVENTS;
-    else if (name === "opacity") mask |= HOT_OPACITY;
+    } else mask |= HOT_PROPERTIES.get(name) ?? 0;
   }
   return mask;
 }
@@ -921,9 +970,7 @@ function rawHotPropMask(text: string): number {
         if (bang !== -1) val = val.slice(0, bang);
         if (displayValueMayBeNone(val)) mask |= HOT_DISPLAY_NONE;
       }
-    } else if (prop === "visibility") mask |= HOT_VISIBILITY;
-    else if (prop === "pointer-events") mask |= HOT_POINTER_EVENTS;
-    else if (prop === "opacity") mask |= HOT_OPACITY;
+    } else mask |= HOT_PROPERTIES.get(prop) ?? 0;
   }
   return mask;
 }
@@ -970,7 +1017,7 @@ export class CSSStyleRule extends CSSGroupingRule implements DeclarationOwnerRul
     return block !== null ? block.names.length !== 0 : /\S/.test(this[$blockText]!);
   }
 
-  /** Bitmask of hot properties (display, visibility, pointer-events, opacity, all) this rule may declare. */
+  /** Bitmask of hot properties this rule may declare. */
   _hotPropMask(): number {
     const block = this[$blockParsed];
     return block !== null ? blockHotPropMask(block) : rawHotPropMask(this[$blockText]!);

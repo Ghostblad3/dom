@@ -181,6 +181,12 @@ export class DeclBlock {
     return 1;
   }
 
+  /** A named longhand cannot require shorthand serialization. */
+  getLonghandValue(name: string, family: number, bit: number): string {
+    const i = this.indexOfKnown(name, family, bit);
+    return i === -1 ? "" : this.values[i];
+  }
+
   private indexOfKnown(name: string, family: number, bit: number): number {
     const mask = family === 0 ? this.plainMask & bit : this.families & family;
     return mask === 0 ? -1 : this.indexOf(name);
