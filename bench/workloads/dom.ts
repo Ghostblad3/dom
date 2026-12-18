@@ -144,6 +144,91 @@ function selectorHas(
   };
 }
 
+function shuffledRowPositions(count: number, replace = false): Workload {
+  return {
+    id: `dom/row-positions-shuffled-${replace ? "churn" : count}`,
+    title: `Read ${count.toLocaleString("en-US")} shuffled table and section row positions ${replace ? "while replacing all rows" : "after a move"}`,
+    kind: "dom",
+    configs: replace || count > 1024 ? ["ctrl-dom"] : undefined,
+    iterations: replace ? 160 : 25,
+    warmup: replace ? 40 : 10,
+    setup({ document }) {
+      const table = document.body.appendChild(document.createElement("table"));
+      table.createTHead().insertRow();
+      const body = table.createTBody();
+      const source = "<tr></tr>".repeat(count);
+      const readRows = () => {
+        body.innerHTML = source;
+        const children = body.children;
+        return Array.from({ length: count }, (_, i) => children[i]);
+      };
+      let rows = replace ? [] : readRows();
+      const positions = new Int32Array(count * 2);
+      const tableRows = replace ? table.rows : null;
+      const sectionRows = replace ? body.rows : null;
+      const gc = (globalThis as { gc?: () => void }).gc;
+      const retainedKB: number[] = [];
+      let cycles = 0;
+      let moved = false;
+      return {
+        beforeEach() {
+          if (replace) {
+            rows = readRows();
+            return;
+          }
+          const last = rows[count - 1];
+          moved = !moved;
+          if (moved) body.prepend(last);
+          else body.append(last);
+        },
+        run() {
+          for (let i = 0; i < count; i++) {
+            // An odd stride visits each row exactly once for these power-of-two sizes.
+            const j = (i * 197 + 463) & (count - 1);
+            positions[j * 2] = rows[j].rowIndex;
+            positions[j * 2 + 1] = rows[j].sectionRowIndex;
+          }
+        },
+        verify() {
+          for (let i = 0; i < count; i++) {
+            const expected = moved ? (i + 1) & (count - 1) : i;
+            eq(positions[i * 2], expected + 1, "table position");
+            eq(positions[i * 2 + 1], expected, "section position");
+          }
+        },
+        afterEach() {
+          if (!replace) return;
+          body.replaceChildren();
+          rows = [];
+          // Keep the table, section and both public collections, but don't
+          // refresh the row snapshots before measuring the discarded rows.
+          if (++cycles % 20 === 0 && gc !== undefined) {
+            gc();
+            gc();
+            retainedKB.push(process.memoryUsage().heapUsed / 1024);
+          }
+        },
+        extra(): Record<string, number> {
+          if (retainedKB.length < 4) return {};
+          const start = retainedKB[2];
+          const end = retainedKB[retainedKB.length - 1];
+          return {
+            cleanupHeapGrowthKB: end - start,
+            cleanupHeapGrowthKBPerCycle: (end - start) / ((retainedKB.length - 3) * 20),
+          };
+        },
+        close() {
+          if (replace) {
+            eq(tableRows.length, 1, "only the header remains");
+            eq(sectionRows.length, 0, "section stays live");
+          }
+          table.remove();
+        },
+      };
+    },
+  };
+}
+
 export const domWorkloads: Workload[] = [
   {
     id: "dom/shadow-slot-rename",
@@ -451,6 +536,9 @@ export const domWorkloads: Workload[] = [
       };
     },
   },
+  shuffledRowPositions(1024),
+  shuffledRowPositions(8192),
+  shuffledRowPositions(1024, true),
   liveChildren("dom/live-children", size),
   liveChildren("dom/live-children-large", 16_000),
   liveChildren("dom/live-children-mixed", 4_000, true),
@@ -603,6 +691,43 @@ export const domWorkloads: Workload[] = [
         verify(matches: any[]) {
           eq(matches.length, 2, "match count");
           check(matches[0] === nodes[0] && matches[1] === nodes.at(-1), "first and last siblings");
+        },
+        close() {
+          parent.remove();
+        },
+      };
+    },
+  },
+  {
+    id: "dom/selector-nth-of-type",
+    title: "Query forward and reverse type indices on 2,000 interleaved siblings after a move",
+    kind: "dom",
+    iterations: 60,
+    warmup: 15,
+    setup({ document }) {
+      const parent = document.createElement("section");
+      parent.innerHTML = "<span></span><div></div>".repeat(1000);
+      document.body.append(parent);
+      return {
+        beforeEach() {
+          parent.append(parent.firstElementChild!, parent.firstElementChild!.nextElementSibling!);
+        },
+        run() {
+          return [
+            parent.querySelectorAll(":nth-of-type(4n+2)"),
+            parent.querySelectorAll(":nth-last-of-type(4n+2)"),
+          ] as const;
+        },
+        verify([forward, reverse]: readonly [ArrayLike<unknown>, ArrayLike<unknown>]) {
+          const children = parent.children;
+          eq(forward.length, 500, "forward matches");
+          eq(reverse.length, 500, "reverse matches");
+          for (let i = 0; i < 250; i++) {
+            eq(forward[2 * i], children[8 * i + 2], "forward span");
+            eq(forward[2 * i + 1], children[8 * i + 3], "forward div");
+            eq(reverse[2 * i], children[8 * i + 4], "reverse span");
+            eq(reverse[2 * i + 1], children[8 * i + 5], "reverse div");
+          }
         },
         close() {
           parent.remove();

@@ -130,14 +130,10 @@ function matchesReactFile(file: string, canonicalReactPath: string): boolean {
   }
 }
 
-function cjsWrapper(file: string): string {
-  const target = JSON.stringify(file);
-  return [
-    `const _mod = (typeof require === "function" ? require : process.getBuiltinModule("node:module").createRequire(${target}))(${target});`,
-    `Object.defineProperties(__vite_ssr_exports__, Object.getOwnPropertyDescriptors(_mod));`,
-    `Object.defineProperty(__vite_ssr_exports__, "default", { value: _mod, enumerable: true, configurable: true, writable: true });`,
-  ].join("\n");
-}
+// Vitest supplies a pool-local require and the resolved filename without the wrapper query.
+const CJS_WRAPPER = `const _mod = require(__filename);
+Object.defineProperties(__vite_ssr_exports__, Object.getOwnPropertyDescriptors(_mod));
+Object.defineProperty(__vite_ssr_exports__, "default", { value: _mod, enumerable: true, configurable: true, writable: true });`;
 
 /** @ctrl/dom's Vitest environment plus (by default) the Testing Library aliases. */
 export function ctrlDom(options: CtrlDomPluginOptions = {}): Plugin {
@@ -165,11 +161,8 @@ export function ctrlDom(options: CtrlDomPluginOptions = {}): Plugin {
       if (id === ENVIRONMENT_PACKAGE) return environment;
       if (!jsxRuntime || !underVitest) return null;
       const copy = REACT_TARGETS.get(id);
-      if (copy === undefined) {
-        // Vitest's fsModuleCache re-validates cached `/@fs/...` imports through resolveId: return
-        // the canonical filesystem id without `/@fs/` so it matches the cached module graph entry.
-        return id.endsWith(CJS_WRAP_QUERY) ? stripFsPrefix(id) : null;
-      }
+      // Let Vite resolve the /@fs/ and root-relative URLs replayed by Vitest's fsModuleCache.
+      if (copy === undefined) return null;
       // The copy's own import of the runtime is React's.
       if (copy !== null && importer === copy) return null;
       let react = reactPaths.get(id);
@@ -187,7 +180,7 @@ export function ctrlDom(options: CtrlDomPluginOptions = {}): Plugin {
     },
     load(id) {
       if (!jsxRuntime || !underVitest || !id.endsWith(CJS_WRAP_QUERY)) return null;
-      return cjsWrapper(stripFsPrefix(id.slice(0, -CJS_WRAP_QUERY.length)));
+      return CJS_WRAPPER;
     },
     config(config) {
       // The project's environment unless it names another one (`environment: "node"` with
@@ -231,7 +224,7 @@ export function ctrlDom(options: CtrlDomPluginOptions = {}): Plugin {
       // The extension too: in this workspace the plugin runs from sources and from its bundle, and
       // each resolves JSX to its own copy of the runtime.
       defineCacheKeyGenerator(
-        () => `@ctrl/dom testingLibrary=${testingLibrary} jsxRuntime=${jsxRuntime} reactCjs=1${extension}`,
+        () => `@ctrl/dom testingLibrary=${testingLibrary} jsxRuntime=${jsxRuntime} reactCjs=2${extension}`,
       );
       // First, so each file starts from the reset: before the project's setup files import anything.
       if (sharedWorkers && config.pool !== "vmThreads" && config.pool !== "vmForks") {

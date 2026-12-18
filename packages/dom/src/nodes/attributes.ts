@@ -151,8 +151,8 @@ export function syncStyleAttribute(el: NodeImpl, record?: AttrRecord): void {
 }
 
 /**
- * Fast path for `CSSStyleDeclaration._changed()` when no MutationObserver is active and the
- * element is not a custom element: ensures a `style` attribute record exists, updates
+ * Fast path for `CSSStyleDeclaration._changed()` on non-custom elements after queueing
+ * any mutation records: ensures a `style` attribute record exists, updates
  * `F_HAS_STYLE_ATTR` / `inlineStyleCount` and `Document._version`, and defers serializing the
  * declaration block into `AttrRecord.value` until the attribute is actually read (F_STYLE_DIRTY).
  * The caller (`_changedAfterSync`) handles the common case itself: a non-empty block on an element

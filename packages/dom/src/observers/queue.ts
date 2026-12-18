@@ -145,6 +145,30 @@ let signalSlots: NodeImpl[] = [];
 /** https://dom.spec.whatwg.org/#mutation-observer-microtask-queued */
 let microtaskQueued = false;
 
+function acceptsAttribute(options: NormalizedOptions, name: string, namespace: string | null): boolean {
+  if (!options.attributes) return false;
+  const filter = options.attributeFilter;
+  return filter === null || (namespace === null && filter.includes(name));
+}
+
+/** What must be saved before changing a lazily serialized attribute? */
+export function attributeObservation(target: NodeImpl, name: string): "none" | "record" | "oldValue" {
+  let observed = false;
+  const walk = subtreeObservers !== 0;
+  for (let node: NodeImpl | null = target; node !== null; node = walk ? node.parent : null) {
+    const list = registeredObserverList(node);
+    if (list === null) continue;
+    for (let i = 0; i < list.length; i++) {
+      const options = list[i].options;
+      if (node !== target && !options.subtree) continue;
+      if (!acceptsAttribute(options, name, null)) continue;
+      if (options.attributeOldValue) return "oldValue";
+      observed = true;
+    }
+  }
+  return observed ? "record" : "none";
+}
+
 /** https://dom.spec.whatwg.org/#queueing-a-mutation-record */
 function queueMutationRecord(
   type: number,
@@ -173,9 +197,7 @@ function queueMutationRecord(
       const options = registered.options;
       if (node !== target && !options.subtree) continue;
       if (type === TYPE_ATTRIBUTES) {
-        if (!options.attributes) continue;
-        const filter = options.attributeFilter;
-        if (filter !== null && (namespace !== null || !filter.includes(name!))) continue;
+        if (!acceptsAttribute(options, name!, namespace)) continue;
       } else if (type === TYPE_CHARACTER_DATA) {
         if (!options.characterData) continue;
       } else if (!options.childList) {

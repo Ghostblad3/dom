@@ -443,6 +443,98 @@ describe("tree-structural pseudo-classes — https://drafts.csswg.org/selectors-
     expect($$("body > :only-of-type")).toEqual(["d"]);
   });
 
+  test("wide type-index queries preserve namespaces and recompute after moving siblings", () => {
+    const root = document.createElement("section");
+    const html = Array.from({ length: 70 }, () => document.createElement("a"));
+    const svg = Array.from({ length: 70 }, (_, i) =>
+      document.createElementNS("http://www.w3.org/2000/svg", i % 2 === 0 ? "svg:a" : "a"),
+    );
+    for (let i = 0; i < html.length; i++) root.append(html[i], document.createComment("gap"), svg[i]);
+    const odd = ":nth-of-type(odd)";
+    const lastOdd = ":nth-last-of-type(odd)";
+    const interleave = (a: Element[], b: Element[]) => a.flatMap((node, i) => [node, b[i]]);
+    const evenOffsets = (_: Element, i: number) => i % 2 === 0;
+    const oddOffsets = (_: Element, i: number) => i % 2 !== 0;
+    expect(Array.from(root.querySelectorAll(odd))).toEqual(
+      interleave(html.filter(evenOffsets), svg.filter(evenOffsets)),
+    );
+    expect(Array.from(root.querySelectorAll(lastOdd))).toEqual(
+      interleave(html.filter(oddOffsets), svg.filter(oddOffsets)),
+    );
+
+    root.append(html[0]);
+    expect(Array.from(root.querySelectorAll(odd))).toEqual(
+      interleave(svg.filter(evenOffsets), html.filter(oddOffsets)),
+    );
+    const reverse = svg.filter(oddOffsets).flatMap((node, i) => [node, html[(2 * i + 2) % html.length]]);
+    expect(Array.from(root.querySelectorAll(lastOdd))).toEqual(reverse);
+    expect(root.querySelector(":nth-last-of-type(1)")).toBe(svg.at(-1));
+    expect(html[0].matches(":nth-last-of-type(1)")).toBe(true);
+  });
+
+  test("wide sibling queries agree with jsdom across two parents, removals and insertions", () => {
+    const markup = [0, 1]
+      .map(
+        (group) =>
+          `<section>${Array.from({ length: 155 }, (_, i) => {
+            const tag = i % 3 === 0 ? "div" : "span";
+            return `text<!--gap--><${tag} id="n${group}-${i}"><b></b></${tag}>`;
+          }).join("")}</section>`,
+      )
+      .join("");
+    const reference = new JSDOM(`<body>${markup}</body>`);
+    try {
+      const oracle = reference.window.document;
+      document.body!.innerHTML = markup;
+      const selectors = [
+        "section > :nth-of-type(3n-2)",
+        "section > :nth-last-of-type(4n+3)",
+        "section > :nth-of-type(-2n+48)",
+        "section > :nth-last-of-type(-3n+71)",
+        "section > :nth-of-type(52)",
+        "section > :nth-last-of-type(85)",
+        "section > :nth-of-type(0), section > :nth-last-of-type(-n-1)",
+        "section > :is(div:nth-of-type(odd), span:nth-last-of-type(even))",
+      ];
+      const compare = () => {
+        for (const selector of selectors) {
+          expect($$(selector), selector).toEqual($$(selector, oracle));
+          expect(document.querySelector(selector)?.id, selector).toBe(oracle.querySelector(selector)?.id);
+          for (const id of ["n0-0", "n0-39", "n0-153", "n1-1", "n1-116", "n1-154"]) {
+            const actual = document.getElementById(id)!.firstElementChild!;
+            const expected = oracle.getElementById(id)!.firstElementChild!;
+            expect(actual.closest(selector)?.id, `${selector} at ${id}`).toBe(expected.closest(selector)?.id);
+            expect(actual.parentElement!.matches(selector), `${selector} at ${id}`).toBe(
+              expected.parentElement!.matches(selector),
+            );
+          }
+        }
+      };
+      compare();
+      for (const doc of [document, oracle]) {
+        doc.getElementById("n0-24")!.remove();
+        doc.getElementById("n1-1")!.insertAdjacentHTML("beforebegin", "<span id=new></span><!--gap-->");
+      }
+      compare();
+    } finally {
+      reference.window.close();
+    }
+  });
+
+  test("a stylesheet with :has() recomputes a wide type-index query after a removal", () => {
+    const root = document.createElement("section");
+    root.id = "rows";
+    root.innerHTML = "<span></span><i></i>".repeat(80);
+    const style = document.createElement("style");
+    style.textContent = "#rows:has(> span:nth-last-of-type(80)) { display: none; }";
+    document.head!.append(style);
+    document.body!.append(root);
+    const view = document.defaultView!;
+    expect(view.getComputedStyle(root).display).toBe("none");
+    root.firstElementChild!.remove();
+    expect(view.getComputedStyle(root).display).toBe("block");
+  });
+
   test("elements without a parent match :first-child etc. (Selectors 4)", () => {
     const el = document.createElement("div");
     expect(el.matches(":first-child:last-child:only-child:nth-child(1)")).toBe(true);

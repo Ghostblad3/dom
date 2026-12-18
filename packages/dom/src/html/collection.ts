@@ -28,19 +28,43 @@ export function fnCollection(root: NodeImpl, fill: Fill, indexed = true): Base {
   return indexed ? indexDescendants(collection) : collection;
 }
 
-// A row or option walk usually asks for adjacent positions. The hint holds only a
-// number and is always checked against the current snapshot before use.
-const previousIndex = new WeakMap<Element[], number>();
+interface PositionState {
+  last: number;
+  scanBudget: number;
+  positions: Map<Element, number> | null;
+}
+
+// Snapshots contain each member once and are never edited in place. Keying by the
+// array (not the collection) lets mutation discard an index without touching it.
+// The weak key also lets GC release the index and its members if nobody reads again.
+const positionStates = new WeakMap<Element[], PositionState>();
 
 export function indexInSnapshot(items: Element[], target: NodeImpl): number {
   const element = target.node as Element;
+  // Scanning a small snapshot is cheaper than even consulting the weak cache.
   if (items.length < 32) return items.indexOf(element);
-  const last = previousIndex.get(items) ?? 0;
+  let state = positionStates.get(items);
+  if (state?.positions != null) return state.positions.get(element) ?? -1;
+  const last = state?.last ?? 0;
   if (items[last] === element) return last;
-  let index: number;
-  if (last + 1 < items.length && items[last + 1] === element) index = last + 1;
-  else if (last > 0 && items[last - 1] === element) index = last - 1;
-  else index = items.indexOf(element);
-  if (index >= 0) previousIndex.set(items, index);
+  if (state === undefined) {
+    // Budget in entries visited by slow scans, not in getter calls.
+    state = { last, scanBudget: items.length * 8, positions: null };
+    positionStates.set(items, state);
+  }
+  // Sequential, reverse and repeated reads don't spend the budget.
+  if (last + 1 < items.length && items[last + 1] === element) return ++state.last;
+  if (last > 0 && items[last - 1] === element) return --state.last;
+
+  const index = items.indexOf(element);
+  if (index >= 0) state.last = index;
+  // Native indexOf is cheaper per entry than a Map insertion. Let it scan
+  // several snapshots' worth of entries before paying O(n) to stop scanning.
+  state.scanBudget -= index >= 0 ? index + 1 : items.length;
+  if (state.scanBudget <= 0) {
+    const positions = new Map<Element, number>();
+    for (let i = 0; i < items.length; i++) positions.set(items[i], i);
+    state.positions = positions;
+  }
   return index;
 }

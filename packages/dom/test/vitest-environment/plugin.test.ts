@@ -4,6 +4,7 @@
  *
  * Spec: Vitest plugin API — `configureVitest({ project })`, https://vitest.dev/api/advanced/plugin.
  */
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempDisposableSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -102,6 +103,21 @@ describe("ctrlDom({ jsxRuntime }) — React's JSX runtime as an ES module withou
   };
   const react = (id: string) => require.resolve(id);
 
+  // pnpm's React is under the workspace root (/node_modules/...) but outside the package (/@fs/...).
+  test.each([
+    { root: "workspace", cwd: "../../../..", args: ["--pool", "threads"] },
+    { root: "package", cwd: "../..", args: ["--pool", "vmThreads", "--no-inject-cjs-globals"] },
+  ])("React's CommonJS wrapper survives a warm filesystem cache at the $root root", ({ cwd, args }) => {
+    using cache = mkdtempDisposableSync(join(tmpdir(), "ctrl-dom-module-cache-"));
+    const cli = join(dirname(require.resolve("vitest/package.json")), "vitest.mjs");
+    const config = join(import.meta.dirname, "module-cache/vitest.config.ts");
+    const command = [cli, "run", "--config", config, "--fsModuleCachePath", cache.path, ...args];
+    for (const pass of ["cold", "warm"]) {
+      const result = spawnSync(process.execPath, command, { cwd: join(import.meta.dirname, cwd), encoding: "utf8" });
+      expect(result.status, `${pass} run\n${result.stdout}\n${result.stderr}`).toBe(0);
+    }
+  });
+
   test("the project's react/jsx-runtime, react/jsx-dev-runtime, react, react-dom and react-dom/client are unproxied", async () => {
     const { resolve } = resolver({}, react);
     expect(await resolve("react/jsx-runtime")).toBe(
@@ -116,29 +132,19 @@ describe("ctrlDom({ jsxRuntime }) — React's JSX runtime as an ES module withou
     expect(await resolve("react-dom/server")).toBeNull();
   });
 
-  test.each(["/project/node_modules/react/index.js", "C:/project/node_modules/react/index.js"])(
-    "resolveId and load strip Vite's /@fs/ prefix for %s",
-    (reactPath) => {
-      const plugin = ctrlDom({});
-      (plugin.configureVitest as unknown as Hook)({
-        project: { config: { pool: "forks", setupFiles: [], sequence: { hooks: "stack" } } },
-        defineCacheKeyGenerator() {},
-      });
-      const wrapped = `${reactPath}?ctrl-dom-cjs`;
-      const fsWrapped = posix.join("/@fs/", wrapped);
-      const resolve = plugin.resolveId as unknown as Resolve;
-      const load = plugin.load as unknown as (id: string) => string | null;
-      const ctx = { resolve: async () => null };
-      // Non-React imports and fsModuleCache re-validation return synchronously (no Promise on the fast path).
-      expect(resolve.call(ctx, "./component.tsx", "/project/app.tsx", {})).toBeNull();
-      expect(resolve.call(ctx, fsWrapped, "/project/app.tsx", {})).toBe(wrapped);
-      expect(resolve.call(ctx, wrapped, "/project/app.tsx", {})).toBe(wrapped);
-      const code = load(fsWrapped);
-      expect(code).toContain(JSON.stringify(reactPath));
-      expect(code).toContain("__vite_ssr_exports__");
-      expect(load(reactPath)).toBeNull();
-    },
-  );
+  test("leaves cached module URLs and unrelated imports to Vite synchronously", () => {
+    const { resolve } = resolver({}, react);
+    expect(resolve("./component.tsx")).toBeNull();
+    for (const file of [
+      "/node_modules/react/index.js",
+      "/project/node_modules/react/index.js",
+      "C:/project/node_modules/react/index.js",
+    ]) {
+      const wrapped = `${file}?ctrl-dom-cjs`;
+      expect(resolve(wrapped)).toBeNull();
+      expect(resolve(posix.join("/@fs/", wrapped))).toBeNull();
+    }
+  });
 
   test("the wrapper preserves Vite's symlink path and rechecks its target on each resolution", async () => {
     using dir = mkdtempDisposableSync(join(tmpdir(), "ctrl-dom-plugin-test-"));

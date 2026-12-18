@@ -36,7 +36,7 @@ Each suite runs the project's unmodified tests at a pinned commit: on **jsdom** 
 
 | Suite | Upstream | Tests | jsdom | ctrl-dom environment | ctrl-dom + its Testing Library |
 | --- | --- | ---: | ---: | ---: | ---: |
-| [Base UI](../downstream/base-ui/README.md) (`@base-ui/react`, Vitest) | [mui/base-ui@0001791](https://github.com/mui/base-ui/tree/00017914e6e1829d1141f1b5a2d55798087c5f50) | 9,728 | 9,728 | 9,727 (1 intermittent) | 9,727 (1 intermittent) |
+| [Base UI](../downstream/base-ui/README.md) (`@base-ui/react`, Vitest) | [mui/base-ui@7e8f36d](https://github.com/mui/base-ui/tree/7e8f36dde5715304f1d8a7c93f4c4e4faf9f1a86) | 12,711 | 12,711 | 12,710 (1 intermittent) | 12,709 (2 intermittent) |
 | [Radix Primitives](../downstream/radix/README.md) (`unit` project, Vitest) | [radix-ui/primitives@eb3a2b7](https://github.com/radix-ui/primitives/tree/eb3a2b7091293e27df8f9ba906632d8daa3d81a3) | 1,134 | 1,134 | 1,134 | 1,134 |
 | [React Aria](../downstream/react-aria/README.md) (`react-aria` + `react-aria-components`, Jest) | [adobe/react-spectrum@4143745](https://github.com/adobe/react-spectrum/tree/41437456ac83aa4ede752cc1496057da79a765c5) | 3,144 | 3,144 | 3,143 | 3,136 |
 | [Sentry](../downstream/sentry/README.md) (every spec, Jest) | [getsentry/sentry@a1d17d5](https://github.com/getsentry/sentry/tree/a1d17d5dab5f9a488790951e06ea924a6745d9f3) | 27,556 | 27,556 | 27,540 | 27,541 |

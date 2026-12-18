@@ -36,7 +36,7 @@ import { allPropertyNames } from "../../src/css/properties.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-describe("named getters of a computed declaration — https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-camel-cased-attribute", () => {
+describe("named getters of inline and computed declarations — https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-camel-cased-attribute", () => {
   const SHEET = `.ruled { transform: rotate(3deg); -webkit-box-shadow: 1px 1px red; -webkit-user-select: none; flex: 1 1 0px;
     -webkit-transition: opacity 1s; float: right; -webkit-box-sizing: border-box; order: 2 }`;
   const BODY = `<div id="plain"></div><div id="ruled" class="ruled"></div>
@@ -64,18 +64,20 @@ describe("named getters of a computed declaration — https://drafts.csswg.org/c
     document.head.innerHTML = head;
     document.body.innerHTML = BODY;
     for (const id of ["plain", "ruled", "inline", "child"]) {
-      const computed = window.getComputedStyle(document.getElementById(id));
-      const actual: Record<string, string> = {};
-      const expected: Record<string, string> = {};
-      for (const { property, keys } of propertySpellings) {
-        const value = computed.getPropertyValue(property);
-        for (const key of keys) {
-          const label = `.${key} for ${property}`;
-          actual[label] = computed[key];
-          expected[label] = value;
+      const el = document.getElementById(id);
+      for (const declaration of [el.style, window.getComputedStyle(el)]) {
+        const actual: Record<string, string> = {};
+        const expected: Record<string, string> = {};
+        for (const { property, keys } of propertySpellings) {
+          const value = declaration.getPropertyValue(property);
+          for (const key of keys) {
+            const label = `.${key} for ${property}`;
+            actual[label] = declaration[key];
+            expected[label] = value;
+          }
         }
+        expect(actual, `#${id} ${declaration === el.style ? "inline" : "computed"}`).toEqual(expected);
       }
-      expect(actual, `#${id}`).toEqual(expected);
     }
   });
 
@@ -137,6 +139,12 @@ describe("answers without a style record equal the full cascade's — https://dr
     "all: initial on a parent": ".p { all: initial }",
     visibility: ".hide { visibility: hidden } .p { visibility: collapse }",
     "pointer-events": ".hide { pointer-events: none } .p { pointer-events: none }",
+    margins: ".p { margin: 1px 3px }",
+    positioning:
+      ".p { direction: rtl; position: absolute; width: 5px; height: 8px; overflow: hidden auto; scrollbar-gutter: stable; content-visibility: hidden }",
+    "containing block":
+      ".p { transform: scale(2); translate: 5px; rotate: 30deg; scale: 2; perspective: 10px; backdrop-filter: blur(2px); filter: blur(3px); contain: paint; will-change: transform }",
+    "prefixed transform": ".p { -webkit-transform: scale(3) }",
     opacity: ".hide { opacity: 0.5 }",
     "@media that applies": "@media (min-width: 1px) { .hide { display: none; opacity: 0 } }",
     "@media that does not apply": "@media (max-width: 1px) { .hide { display: none; opacity: 0 } }",
@@ -158,6 +166,9 @@ describe("answers without a style record equal the full cascade's — https://dr
 <div class="p" id="parent"><span class="hide" id="hide">x<b id="bold">y</b></span><a href="#" id="link">l</a></div>
 <div id="plain"><i id="italic">z</i><pre id="pre">q</pre><h1 id="heading">t</h1></div>
 <div id="inline" style="visibility: hidden; pointer-events: none; --x: 9px; color: blue"><span id="inline-child">c</span></div>
+<div id="layout" style="margin: 1px 2px; overflow: hidden scroll; scrollbar-gutter: stable; position: relative; transform: translateX(3px); width: 13px; height: 20px">
+  <div id="pending" style="--space: 3px; margin: var(--space); width: inherit; overflow: var(--missing, hidden)"></div>
+</div>
 <div id="inline-all" style="all: initial"><span id="inline-all-child">c</span></div>
 <table><tbody><tr hidden id="hidden-row"><td id="hidden-row-cell">c</td></tr></tbody></table>
 <input type="hidden" id="hidden-input"><input id="input"><textarea id="textarea"></textarea><button id="button">b</button>
@@ -169,11 +180,12 @@ describe("answers without a style record equal the full cascade's — https://dr
 
   // oxfmt-ignore
   const PROPERTIES = [
-    "display", "visibility", "pointer-events", "opacity", "overflow", "overflow-x", "direction", "position", "float",
+    "display", "visibility", "pointer-events", "opacity", "overflow", "overflow-x", "overflow-y", "direction", "position", "float",
+    "content-visibility", "scrollbar-gutter", "translate", "rotate", "scale", "perspective", "backdrop-filter", "filter", "contain", "will-change",
     "border-top-width", "border-left-style", "outline-width", "outline-style", "color", "background-color",
     "border-top-color", "text-decoration", "text-decoration-line", "cursor", "font-weight", "font-style", "font-size",
     "font-family", "line-height", "vertical-align", "white-space", "text-align", "box-sizing", "list-style-type",
-    "width", "height", "margin", "margin-top", "padding", "z-index", "flex", "flex-grow", "transform", "user-select",
+    "width", "height", "margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding", "z-index", "flex", "flex-grow", "transform", "user-select",
     "-webkit-user-select", "content", "transition", "animation-name", "caret-color", "accent-color", "fill", "stroke",
     "border-spacing", "border-collapse", "tab-size", "text-transform", "letter-spacing", "word-break", "quotes",
     "--x", "--not-set", "not-a-property",
@@ -272,6 +284,87 @@ describe("answers without a style record equal the full cascade's — https://dr
       expectCascadeAnswers(fast, full);
     },
   );
+
+  test("direction skips unrelated inline styles and follows changes to the cascade", () => {
+    const win: any = createWindow();
+    onTestFinished(() => win.close());
+    const { document } = win;
+    const parent = document.body.appendChild(document.createElement("div"));
+    parent.dir = "rtl";
+    parent.setAttribute("style", "all: initial; position: relative");
+    const popup = parent.appendChild(document.createElement("div"));
+    popup.style.left = "10px";
+    const computed = win.getComputedStyle(popup);
+    expect(computed.direction).toBe("rtl");
+    expect(popup[$impl].cache?.style ?? null).toBeNull();
+    expect(parent[$impl].cache?.style ?? null).toBeNull();
+
+    parent.style.setProperty("--flow", "ltr");
+    parent.style.direction = "var(--flow)";
+    expect(computed.direction).toBe("ltr");
+    parent.style.removeProperty("direction");
+    expect(computed.direction).toBe("rtl");
+    const sheet = document.head.appendChild(document.createElement("style"));
+    sheet.textContent = "div > div { direction: ltr }";
+    expect(computed.direction).toBe("ltr");
+    sheet.remove();
+    expect(computed.direction).toBe("rtl");
+  });
+
+  test("moving a popup skips unrelated styles and respects later inline and sheet declarations", () => {
+    const win: any = createWindow();
+    onTestFinished(() => win.close());
+    const { document } = win;
+    document.head.innerHTML = "<style>.other { color: red }</style>";
+    document.body.innerHTML = '<section style="position: relative"><div style="position: absolute"></div></section>';
+    const parent = document.body.firstChild;
+    const popup = parent.firstChild;
+    const css = win.getComputedStyle(popup);
+    popup.style.left = "4px";
+    expect(popup.offsetParent).toBe(parent);
+    expect([css.width, css.height, css.position, css.contentVisibility]).toEqual([
+      "auto",
+      "auto",
+      "absolute",
+      "visible",
+    ]);
+    expect([css.overflow, css.overflowX, css.overflowY]).toEqual(["visible", "visible", "visible"]);
+    expect([css.transform, css.willChange, css.contain]).toEqual(["none", "auto", "none"]);
+    expect(popup[$impl].cache?.style ?? null).toBeNull();
+    expect(parent[$impl].cache?.style ?? null).toBeNull();
+
+    popup.style.cssText =
+      "margin: 1px 2px; overflow: hidden scroll; scrollbar-gutter: stable; width: 13px; transform: scale(2)";
+    expect([css.marginTop, css.marginLeft, css.overflow, css.scrollbarGutter, css.width, css.transform]).toEqual([
+      "1px",
+      "2px",
+      "hidden scroll",
+      "stable",
+      "13px",
+      "scale(2)",
+    ]);
+    popup.style.marginLeft = "4px";
+    popup.style.overflowY = "hidden";
+    expect([css.marginLeft, css.overflow]).toEqual(["4px", "hidden"]);
+    expect(popup[$impl].cache?.style ?? null).toBeNull();
+
+    popup.style.cssText = "--pos: fixed; position: var(--pos); --clip: hidden; overflow: var(--clip)";
+    expect(popup.offsetParent).toBeNull();
+    expect(css.overflowY).toBe("hidden");
+    popup.style.removeProperty("overflow");
+    popup.style.overflowX = "scroll";
+    expect(css.overflow).toBe("scroll visible");
+    const sheet = document.styleSheets[0];
+    sheet.insertRule("div { width: 12px; position: absolute !important }", 1);
+    expect(css.width).toBe("12px");
+    expect(popup.offsetParent).toBe(parent);
+    sheet.cssRules[1].style.transform = "scale(2)";
+    expect(css.transform).toBe("scale(2)");
+    sheet.deleteRule(1);
+    expect(css.width).toBe("auto");
+    expect(css.transform).toBe("none");
+    expect(popup.offsetParent).toBeNull();
+  });
 
   test("a fresh visibility read allocates a style record only when rules require the full cascade", () => {
     const css = SHEETS["rules for other properties"];
@@ -468,6 +561,9 @@ describe("answers without a style record equal the full cascade's — https://dr
 
     // Mutations that add display or content-visibility take effect immediately.
     wrap.style.contentVisibility = "hidden";
+    expect(btn.checkVisibility()).toBe(false);
+    expect(hasRecord(wrap)).toBe(false);
+    wrap.style.contentVisibility = "var(--cv, hidden)";
     expect(btn.checkVisibility()).toBe(false);
     expect(hasRecord(wrap)).toBe(true);
     wrap.style.removeProperty("content-visibility");

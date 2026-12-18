@@ -131,7 +131,17 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
   reads. The large and mixed stress rows run only on ctrl-dom; the 1,000-element row compares engines.
 - `dom/table-append` builds 500 rows with five cells each using `insertRow()` and
   `insertCell()`. Clearing the previous rows is untimed.
+- `dom/row-positions-shuffled-{1024,8192}` reads every table and section row position in
+  shuffled order after moving one row. Unlike `react/grid-indices`, this cannot use the
+  adjacent-position shortcut; the timed pass includes rebuilding the position index.
+  `dom/row-positions-shuffled-churn` replaces and removes 1,024 rows per cycle while
+  holding both live collections. It measures post-GC heap growth with no rows present
+  and without reading either collection after removal; setup, cleanup and forced GC
+  are untimed. See the [row position performance report](./row-position-index.md).
 - `dom/selector-siblings` checks `:first-child`, `:last-child` and `:only-of-type` on 500 spans.
+- `dom/selector-nth-of-type` checks forward and reverse type indices on 2,000 interleaved
+  siblings after a move. Wide queries count siblings directly at first, then build a temporary
+  index by namespace and local name if repeated scans would do more work.
 - `dom/selector-large` runs `Array.from(container.querySelectorAll("*"))` with 2,000 matches
   to catch slowdowns when a NodeList grows past V8's fast initial index range.
 - `dom/selector-has-{nested,flat,dense,sparse}` toggle a marker before each
@@ -464,10 +474,14 @@ Checking canonical values before the memo cost more than the hits it replaced. A
 `interactions` profiles, React style writes took 685 ms after the append change and 406 ms
 after shorthand caching.
 
-Since 2026-11-29 unobservable writes set `F_STYLE_DIRTY` and defer serialization to a `style`
-attribute value read (`syncStyleAttribute` in nodes/attributes.ts). An active MutationObserver
-or a custom element can observe the change. On 2026-10-26 this was dropped because ~20 files
-read records directly. Now nodes/attributes.ts lookups synchronize themselves and
+Inline style writes set `F_STYLE_DIRTY` and defer serialization until something reads the
+`style` attribute value (`syncStyleAttribute` in nodes/attributes.ts). Only custom elements
+serialize the new value eagerly for `attributeChangedCallback`. Matching `MutationObserver`
+registrations still receive records. A write snapshots the previous text only if a matching
+registration requests `attributeOldValue`.
+
+We dropped lazy serialization on 2026-10-26 because about 20 files read records directly.
+Since 2026-11-29, nodes/attributes.ts lookups synchronize themselves and
 `NodeImpl.attrs` value readers (serialization, clone, isEqualNode, selector attribute matchers,
 `inspect`, custom element upgrades, Testing Library's `prettyDOM`) synchronize first.
 packages/dom/test/css/lazy-style-attribute.test.ts checks every read after a write. Add every

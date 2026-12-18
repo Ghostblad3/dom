@@ -9,19 +9,36 @@ in [README.md](README.md) (generated from `downstream/baseline.json`).
 
 `PopoverRoot.test.tsx`: "… focus management > with focusable elements between the trigger and the
 popup > closes and moves focus before the trigger when tabbing backward from the focused trigger"
-(contained, detached and multiple detached trigger variants). Intermittent in both ctrl-dom modes
-(stock and our user-event alike), never on jsdom.
+(contained, detached and multiple detached trigger variants).
+
+At Base UI `7e8f36d`, the multiple detached trigger case failed in **all three ctrl-dom rounds**
+with stock user-event. It passed in some rounds and failed in others on both ctrl-dom-full and
+jsdom 31.0.1. The README still marks the ctrl-dom result as intermittent because the case is on
+the historical `flaky` list. `compareFailures` ignores entries on that list, so check the individual
+rounds when updating the pin.
 
 Cause, traced with focus-call stacks: the popup's initial focus is scheduled through Base UI's
 test `requestAnimationFrame` shim (`test/setupVitest.ts`), a 0 ms Node `setTimeout`, which Node
 fires no earlier than about 1 ms later. `await render()` resolves through React's `act`, which uses
 `setImmediate`. When rendering takes under 1 ms, the `setImmediate` wins, the test runs
 `trigger.focus()` first, and the late initial focus then pulls focus into the popup, so shift+Tab
-never reaches the element before the trigger. jsdom renders slowly enough that the timer always
-fires inside `render()`.
+never reaches the element before the trigger. Slower renders can mask the race by giving the timer
+time to fire inside `render()`.
 
 Making @ctrl/dom deterministic here would mean making it slower, so it stays a known race. Upstream
 fix: wait one timer tick (or for the popup's initial focus) before `trigger.focus()`.
+
+### Select filter trigger loses focus before ArrowDown
+
+At Base UI `7e8f36d`, `SelectFilterRoot.test.tsx` runs "relays ArrowDown on the open trigger to
+the input" with both controlled and uncontrolled `open`. The controlled case failed in the
+second ctrl-dom round and passed in the other two. The uncontrolled case failed in a separate
+ctrl-dom-full run with local changes, outside the three-round baseline.
+
+Both failed at `expect(trigger).toHaveFocus()` immediately after `await act(async () => trigger.focus())`,
+before the test sent ArrowDown. In the controlled case the "Filter countries" input had focus.
+`SelectFilterPopup` requests initial focus on that input, so check when that runs relative to
+`trigger.focus()`.
 
 ### Menu filter scoping test calls `console.error` (not triaged)
 

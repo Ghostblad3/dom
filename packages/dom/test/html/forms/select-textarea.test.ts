@@ -138,7 +138,8 @@ describe("HTMLOptionsCollection — https://html.spec.whatwg.org/#htmloptionscol
     const options = s.options;
     const items = [...options];
     expect(new Proxy(items[12], {}).index).toBe(12);
-    for (const i of [...items.keys(), ...Array.from(items.keys()).reverse(), 30, 2, 2, 15]) {
+    const shuffled = Array.from(items.keys(), (i) => (i * 17 + 31) % items.length);
+    for (const i of [...items.keys(), ...Array.from(items.keys()).reverse(), ...shuffled, ...shuffled]) {
       expect(items[i].index).toBe(i);
     }
     items[9].selected = true;
@@ -147,6 +148,8 @@ describe("HTMLOptionsCollection — https://html.spec.whatwg.org/#htmloptionscol
     expect(items[9].index).toBe(23);
     expect(options.item(23)).toBe(items[9]);
     expect(s.selectedIndex).toBe(23);
+    const moved = [...options];
+    for (const i of [...shuffled, ...shuffled]) expect(moved[i].index).toBe(i);
     s.firstChild.remove();
     expect(s.length).toBe(25);
     expect(items[9].index).toBe(0);

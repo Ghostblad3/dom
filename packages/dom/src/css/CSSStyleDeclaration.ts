@@ -21,7 +21,7 @@ import {
   markStyleDirty,
   setAttributeValue,
 } from "../nodes/attributes.ts";
-import { activeObservers } from "../observers/queue.ts";
+import { activeObservers, attributeObservation, queueAttributeMutationRecord } from "../observers/queue.ts";
 import { DeclBlock, nameBit, shorthandCacheFor, type ShorthandCache } from "./declarations.ts";
 import {
   allPropertyNames,
@@ -58,12 +58,12 @@ function writeNormalized(
   family: number,
   bit: number,
 ): void {
-  if (activeObservers !== 0) style._syncBeforeObservedMutation();
+  const oldValue = style._oldStyleValue();
   const block = style[$block];
   const change = block.putKnown(name, value, important, family, bit);
   if (change === 0) return;
   if (change === 2) style._appendIndex(block, name);
-  style._changedAfterSync();
+  style._changedAfterSync(oldValue);
 }
 
 export class CSSStyleDeclaration {
@@ -116,30 +116,35 @@ export class CSSStyleDeclaration {
   }
 
   /**
-   * Lands a deferred serialization before the block changes while a MutationObserver is active for
-   * the owner's document: the record this change queues needs the attribute's value from before it
-   * as its `oldValue`. Callers test `activeObservers !== 0` first.
-   * (Custom elements, the other observer of old values, are never left dirty: custom-elements.ts markCustom.)
+   * Snapshot only the text an observer needs before changing the declaration block.
+   * undefined skips queueing, null queues a record without an old value. Custom elements
+   * use setAttributeValue, which handles both observers and attributeChangedCallback.
    */
-  _syncBeforeObservedMutation(): void {
-    if (activeObservers !== 0) {
-      const owner = this[$owner];
-      if (owner !== null) {
-        const impl = owner[$impl];
-        if ((impl.flags & F_STYLE_DIRTY) !== 0 && impl.doc[$observed]) this._syncAttribute();
-      }
+  _oldStyleValue(): string | null | undefined {
+    if (activeObservers === 0) return;
+    const owner = this[$owner];
+    if (owner === null) return;
+    const impl = owner[$impl];
+    if (!impl.doc[$observed] || (impl.flags & F_CE_CUSTOM) !== 0) return;
+    switch (attributeObservation(impl, "style")) {
+      case "none":
+        return;
+      case "record":
+        return null;
+      case "oldValue":
+        return (impl.flags & F_STYLE_DIRTY) !== 0
+          ? this[$block].serialize()
+          : (findAttributeByLocalNameRaw(impl, "style")?.value ?? null);
     }
   }
 
   /**
    * https://drafts.csswg.org/cssom/#update-style-attribute-for
    *
-   * Lazy, as in Blink, when no MutationObserver is active for the element's document and it is
-   * not a custom element (nothing can observe the attribute changing): marks `F_STYLE_DIRTY` and bumps the
-   * document version without serializing the block, and whoever reads the `style` attribute's
-   * value lands the serialization first (attributes.ts `syncStyleAttribute`: every lookup in
-   * attributes.ts does, and so must code that reads values off `NodeImpl.attrs` itself; see
-   * AttrRecord). React writes a `style` prop one property at a time and almost nothing reads the
+   * Mutation records only need the old value. Except on custom elements, defer
+   * serialization of the new value by marking F_STYLE_DIRTY and bumping the document
+   * version. Attribute lookups call `syncStyleAttribute` before reading the value.
+   * Code reading `NodeImpl.attrs` directly must do the same (see AttrRecord). React writes a `style` prop one property at a time and almost nothing reads the
    * attribute back: `react/styled-form-rerender` 3.6 → 2.5 ms, `dom/inline-style-mount` 0.76 →
    * 0.58 ms (bench/README.md "Where real suites spend their time").
    *
@@ -147,16 +152,17 @@ export class CSSStyleDeclaration {
    * serialized onto the previous text (DeclBlock.serialize()), and a value changed in place is
    * spliced into it unless shorthand grouping could change (DeclBlock.put()).
    */
-  _changed(): void {
+  _changed(oldValue?: string | null): void {
     this._syncIndices();
-    this._changedAfterSync();
+    this._changedAfterSync(oldValue);
   }
 
-  _changedAfterSync(): void {
+  _changedAfterSync(oldValue?: string | null): void {
     const owner = this[$owner];
     if (owner !== null) {
       const impl = owner[$impl];
-      if ((activeObservers === 0 || !impl.doc[$observed]) && (impl.flags & F_CE_CUSTOM) === 0) {
+      if ((impl.flags & F_CE_CUSTOM) === 0) {
+        if (oldValue !== undefined) queueAttributeMutationRecord(impl, "style", null, oldValue);
         const nonEmpty = this[$block].names.length !== 0;
         if (nonEmpty && (impl.flags & F_HAS_STYLE_ATTR) !== 0) {
           impl.flags |= F_STYLE_DIRTY;
@@ -209,9 +215,10 @@ export class CSSStyleDeclaration {
 
   set cssText(text: string) {
     this._checkWritable();
-    this._syncBeforeObservedMutation();
-    this[$block].parse(text === null ? "" : String(text));
-    this._changed();
+    const value = text === null ? "" : String(text);
+    const oldValue = this._oldStyleValue();
+    this[$block].parse(value);
+    this._changed(oldValue);
   }
 
   /** https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-length */
@@ -269,10 +276,10 @@ export class CSSStyleDeclaration {
       if (normV !== null) writeNormalized(this, p, normV, important, 0, nameBit(p));
       return;
     }
-    if (activeObservers !== 0) this._syncBeforeObservedMutation();
+    const oldValue = this._oldStyleValue();
     const block = this[$block];
     block.dirty = false;
-    if (block.setValue(p, v, important, false) && block.dirty) this._changed();
+    if (block.setValue(p, v, important, false) && block.dirty) this._changed(oldValue);
   }
 
   /**
@@ -306,8 +313,8 @@ export class CSSStyleDeclaration {
     // Step 2: ASCII lowercase.
     if (!isCustomPropertyName(p)) p = asciiLowercase(p);
     const value = this[$block].getPropertyValue(p);
-    this._syncBeforeObservedMutation();
-    if (this[$block].remove(p)) this._changed();
+    const oldValue = this._oldStyleValue();
+    if (this[$block].remove(p)) this._changed(oldValue);
     return value;
   }
 
@@ -328,12 +335,12 @@ export class CSSStyleDeclaration {
   /**
    * Getter steps of the camel-cased / dashed attributes
    * (https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-camel-cased-attribute), which are
-   * getPropertyValue's without its conversions: `name` is the attribute's property, already a
-   * lowercase string, and `canonical` the property it names once a legacy alias is resolved
-   * (`-webkit-transform` → `transform`), which is what a computed declaration looks up.
+   * getPropertyValue's without its conversions: `canonical` is the property once a legacy alias is resolved
+   * (`-webkit-transform` → `transform`). Only longhands supply the same family and bit as their setter.
    */
-  _getNamed(name: string, _canonical: string): string {
-    return this[$block].getPropertyValue(name);
+  _getNamed(canonical: string, family = -1, bit = 0): string {
+    const block = this[$block];
+    return family === -1 ? block.getPropertyValue(canonical) : block.getLonghandValue(canonical, family, bit);
   }
 
   _appendIndex(block: DeclBlock, name: string): void {
@@ -354,8 +361,8 @@ export class CSSStyleDeclaration {
     if (this[$readonly]) this._checkWritable();
     const v = typeof value === "string" ? value : value === null ? "" : idlString(value);
     if (v === "") {
-      if (activeObservers !== 0) this._syncBeforeObservedMutation();
-      if (this[$block].removeOneKnown(canonical, family, bit)) this._changed();
+      const oldValue = this._oldStyleValue();
+      if (this[$block].removeOneKnown(canonical, family, bit)) this._changed(oldValue);
       return;
     }
     const normalized = normalizeLonghandWithEntry(canonical, v, norm);
@@ -367,15 +374,15 @@ export class CSSStyleDeclaration {
     if (this[$readonly]) this._checkWritable();
     const v = typeof value === "string" ? value : value === null ? "" : idlString(value);
     if (v === "") {
-      if (activeObservers !== 0) this._syncBeforeObservedMutation();
-      if (this[$block].remove(canonical)) this._changed();
+      const oldValue = this._oldStyleValue();
+      if (this[$block].remove(canonical)) this._changed(oldValue);
       return;
     }
     const block = this[$block];
-    if (activeObservers !== 0) this._syncBeforeObservedMutation();
+    const oldValue = this._oldStyleValue();
     block.dirty = false;
     if (block.setExpandedShorthand(canonical, v, false, false, longhands, cache) && block.dirty) {
-      this._changed();
+      this._changed(oldValue);
     }
   }
 
@@ -422,7 +429,7 @@ function installAccessors(): void {
       // Covers every longhand (declarations.ts setAll): setProperty's own steps.
       descriptor = {
         get(this: CSSStyleDeclaration): string {
-          return this._getNamed(name, canonical);
+          return this._getNamed(canonical);
         },
         set(this: CSSStyleDeclaration, value: unknown) {
           this.setProperty(canonical, value === null ? "" : idlString(value));
@@ -434,7 +441,7 @@ function installAccessors(): void {
       let shCache: ShorthandCache | null = null;
       descriptor = {
         get(this: CSSStyleDeclaration): string {
-          return this._getNamed(name, canonical);
+          return this._getNamed(canonical);
         },
         set(this: CSSStyleDeclaration, value: unknown) {
           this._setShorthand(canonical, value, longhands, (shCache ??= shorthandCacheFor(canonical)));
@@ -448,7 +455,7 @@ function installAccessors(): void {
       let norm: PropNormCache | null = null;
       descriptor = {
         get(this: CSSStyleDeclaration): string {
-          return this._getNamed(name, canonical);
+          return this._getNamed(canonical, family, bit);
         },
         set(this: CSSStyleDeclaration, value: unknown) {
           this._setLonghand(canonical, value, family, bit, (norm ??= propNormCache(canonical)));

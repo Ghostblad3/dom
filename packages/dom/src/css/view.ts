@@ -20,15 +20,15 @@ import { T } from "../nodes/tags.ts";
 import {
   BOX_DISPLAY_NONE,
   BOX_POSITIONED,
+  BOX_POSITION_FIXED,
   boxFacts,
   computedDisplay,
-  computedPosition,
   computedValue,
   computedValueCanonical,
   computedVisibility,
   inheritanceParent,
   isDisplayNone,
-  sheetsApplyTo,
+  sheetsAffectBoxFacts,
 } from "./cascade.ts";
 import { $impl, $scrollX, $scrollY } from "../keys.ts";
 import { layoutEnabled } from "./layout-mode.ts";
@@ -169,11 +169,10 @@ export function offsetParent(el: NodeImpl): NodeImpl | null {
   if ((el.flags & F_CONNECTED) === 0) return null;
   const parent = el.parent;
   if (parent === null || parent.type === DOCUMENT_NODE || isBody(el)) return null;
-  const sheets = sheetsApplyTo(el);
+  const sheets = sheetsAffectBoxFacts(el);
   const own = boxFacts(el, sheets);
-  if ((own & BOX_DISPLAY_NONE) !== 0) return null;
+  if ((own & (BOX_DISPLAY_NONE | BOX_POSITION_FIXED)) !== 0) return null;
   const isStatic = (own & BOX_POSITIONED) === 0;
-  if (!isStatic && computedPosition(el) === "fixed") return null;
   // Steps 2-3: nearest positioned ancestor, body, or (for static elements) td/th/table. Every
   // ancestor is still checked for display: none (step 1: then el has no box).
   let found: NodeImpl | null = null;
