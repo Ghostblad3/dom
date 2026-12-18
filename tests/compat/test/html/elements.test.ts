@@ -136,6 +136,51 @@ describe("tables — https://html.spec.whatwg.org/#dom-table-rows", () => {
     },
   );
 
+  differential("shuffled row positions follow section edits, replacement and document adoption", (w) => {
+    const doc = w.document;
+    const table = doc.body.appendChild(doc.createElement("table"));
+    const foot = table.createTFoot();
+    const a = table.createTBody();
+    const head = table.createTHead();
+    const b = table.createTBody();
+    const fill = (parent: AnyWindow, prefix: string, count: number) => {
+      for (let i = 0; i < count; i++) parent.insertRow().id = `${prefix}${i}`;
+    };
+    fill(foot, "f", 2);
+    fill(a, "a", 64);
+    fill(head, "h", 3);
+    fill(b, "b", 64);
+    const all = table.rows;
+    const section = a.rows;
+    const direct = doc.createElement("tr");
+    direct.id = "direct";
+    table.insertBefore(direct, b);
+    const order = Array.from({ length: 64 }, (_, i) => (i * 17 + 27) % 64);
+    const aRows = order.map((i) => section.item(i));
+    const bRows = order.map((i) => b.rows.item(i));
+    const probe = (row: AnyWindow) => [row.id, row.rowIndex, row.sectionRowIndex];
+    const read = () => [
+      all === table.rows,
+      section === a.rows,
+      all.length,
+      section.length,
+      ...aRows.map(probe),
+      ...bRows.map(probe),
+      probe(direct),
+    ];
+    const initial = read();
+    b.prepend(aRows[0]);
+    a.append(bRows[0]);
+    const moved = read();
+    bRows[3].remove();
+    a.replaceChild(doc.createElement("tr"), aRows[4]);
+    const edited = read();
+    const other = doc.implementation.createHTMLDocument();
+    other.body.append(table);
+    a.prepend(aRows[0]);
+    return [initial, moved, edited, read()];
+  });
+
   describe.each([
     ["ctrl-dom", makeCtrlDomWindow],
     ["jsdom", makeJsdomWindow],

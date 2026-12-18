@@ -589,10 +589,18 @@ describe("tables — https://html.spec.whatwg.org/#the-table-element", () => {
     const rows = Array.from({ length: 48 }, () => first.insertRow());
     const all = table.rows;
     const section = first.rows;
-    for (const i of [...rows.keys(), ...Array.from(rows.keys()).reverse(), 31, 9, 45, 45]) {
+    const shuffled = Array.from(rows.keys(), (i) => (i * 17 + 31) % rows.length);
+    for (const i of [...rows.keys(), ...Array.from(rows.keys()).reverse(), ...shuffled, ...shuffled]) {
       expect(rows[i].rowIndex).toBe(i + 1);
       expect(rows[i].sectionRowIndex).toBe(i);
     }
+    // Unlike insertBefore, moveBefore invalidates the snapshots by version without removing a node.
+    first.moveBefore(rows[47], rows[0]);
+    expect(rows[47].rowIndex).toBe(1);
+    expect(rows[47].sectionRowIndex).toBe(0);
+    expect(rows[0].rowIndex).toBe(2);
+    first.moveBefore(rows[47], null);
+    expect(rows[47].rowIndex).toBe(48);
     second.append(rows[2]);
     expect(rows[2].rowIndex).toBe(48);
     expect(rows[2].sectionRowIndex).toBe(0);

@@ -141,6 +141,10 @@ Per-node allocation rules:
   that bound on collection roots along the ancestor chain. Removals need no update.
   When the bound exceeds the getter table, recount before growing it. Named collections
   use their existing proxy for uncovered indices, including controls outside a form.
+- **DOM row and option positions:** large row/option snapshots check the last-hit index and
+  its neighbors first. When nonlocal reads spend several scans' worth of work, build a reverse
+  index so a shuffled walk is linear too. The snapshot is the weak key; there is no index to
+  maintain on tree edits and an obsolete index cannot keep its members alive.
 - **Exact-size small lists:** fragment child lists and the first six attributes use exact-size
   arrays (`new Array(n)`). For larger attribute lists, each copy reserves one additional slot
   until the list reaches 16 entries and switches to `push`. Removing an attribute compacts the

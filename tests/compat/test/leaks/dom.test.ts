@@ -33,9 +33,13 @@ import {
   type HTMLDialogElement,
   type HTMLFormElement,
   type HTMLIFrameElement,
+  type HTMLOptionElement,
+  type HTMLSelectElement,
   type HTMLInputElement,
   type HTMLSlotElement,
   type HTMLStyleElement,
+  type HTMLTableElement,
+  type HTMLTableRowElement,
   type HTMLTemplateElement,
   type ShadowRoot,
   type Window,
@@ -807,26 +811,36 @@ describe("remove — https://dom.spec.whatwg.org/#concept-node-remove", () => {
       "</tbody></table><select>" +
       "<option></option>".repeat(40) +
       "</select>";
-    const table = root.firstChild as any;
-    const select = root.lastChild as any;
+    const table = root.firstChild as HTMLTableElement;
+    const select = root.lastChild as HTMLSelectElement;
     const rows = table.rows;
     const options = select.options;
-    const tracker = new Tracker();
-    (() => {
-      const row = rows.item(38);
-      const option = options.item(38);
-      tracker.track("row", row);
-      tracker.track("option", option);
-      expect(row.rowIndex).toBe(38);
-      expect(row.sectionRowIndex).toBe(38);
-      expect(option.index).toBe(38);
-      row.remove();
-      option.remove();
-    })();
-    expect(await tracker.alive()).toEqual({});
-    expect(rows.length).toBe(39);
-    expect(options.length).toBe(39);
-    w.close();
+    try {
+      const readAndRemove = async (label: string, read: (i: number) => Element) => {
+        const tracker = new Tracker();
+        (() => {
+          // Enough non-neighbor reads to index each 40-member snapshot.
+          for (let i = 0; i < 40; i++) read(i % 2 === 0 ? 38 : 26);
+          tracker.track(label, read(38)).remove();
+        })();
+        expect(await tracker.alive()).toEqual({});
+      };
+      await readAndRemove("row", (index) => {
+        const row = rows.item(index) as HTMLTableRowElement;
+        expect(row.rowIndex).toBe(index);
+        expect(row.sectionRowIndex).toBe(index);
+        return row;
+      });
+      await readAndRemove("option", (index) => {
+        const option = options.item(index) as HTMLOptionElement;
+        expect(option.index).toBe(index);
+        return option;
+      });
+      expect(rows.length).toBe(39);
+      expect(options.length).toBe(39);
+    } finally {
+      w.close();
+    }
   });
 
   test("held child collections release removed nodes before the next read", async () => {

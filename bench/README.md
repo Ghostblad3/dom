@@ -131,6 +131,13 @@ DOM micro workloads from `~/gh/dom-bench` and `~/gh/vibedom/bench/dom-bench`:
   reads. The large and mixed stress rows run only on ctrl-dom; the 1,000-element row compares engines.
 - `dom/table-append` builds 500 rows with five cells each using `insertRow()` and
   `insertCell()`. Clearing the previous rows is untimed.
+- `dom/row-positions-shuffled-{1024,8192}` reads every table and section row position in
+  shuffled order after moving one row. Unlike `react/grid-indices`, this cannot use the
+  adjacent-position shortcut; the timed pass includes rebuilding the position index.
+  `dom/row-positions-shuffled-churn` replaces and removes 1,024 rows per cycle while
+  holding both live collections. It measures post-GC heap growth with no rows present
+  and without reading either collection after removal; setup, cleanup and forced GC
+  are untimed. See the [row position performance report](./row-position-index.md).
 - `dom/selector-siblings` checks `:first-child`, `:last-child` and `:only-of-type` on 500 spans.
 - `dom/selector-nth-of-type` checks forward and reverse type indices on 2,000 interleaved
   siblings after a move. Wide queries count siblings directly at first, then build a temporary
