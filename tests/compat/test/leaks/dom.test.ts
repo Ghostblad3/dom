@@ -1449,6 +1449,32 @@ describe("CSS.registerProperty() — https://drafts.css-houdini.org/css-properti
   });
 });
 
+describe("type-index selector retention", () => {
+  function exerciseTypeIndex(w: Window, method: "querySelector" | "querySelectorAll") {
+    const d = w.document;
+    const tracker = new Tracker();
+    const root = tracker.track("parent", d.createElement("section"));
+    root.innerHTML = "<span></span><i></i>".repeat(256);
+    d.body!.append(root);
+    const target = tracker.track("match", root.children[478]!);
+    const selector = ":nth-of-type(240)";
+    if (method === "querySelector") expect(root.querySelector(selector)).toBe(target);
+    else expect(Array.from(root.querySelectorAll(selector))).toEqual([target, root.children[479]]);
+    root.remove();
+    return tracker;
+  }
+
+  test.each(["querySelector", "querySelectorAll"] as const)(
+    "%s releases a wide list even while its compiled selector is cached",
+    async (method) => {
+      const w = createWindow();
+      onTestFinished(() => w.close());
+      const tracker = exerciseTypeIndex(w, method);
+      expect(await tracker.alive()).toEqual({});
+    },
+  );
+});
+
 describe("cascade ancestor-filter survivors — https://drafts.csswg.org/selectors-4/#combinators", () => {
   // Lifetime only; the computed values (including after a rule is appended to the cached bucket)
   // are pinned in packages/dom/test/css/cascade-matching-caches.test.ts.
