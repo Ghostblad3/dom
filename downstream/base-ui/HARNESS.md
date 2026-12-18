@@ -61,11 +61,11 @@ and reporter (`@ctrl/sentry-tests/vitest`) in every mode
   `getViewportRect` expects `window.visualViewport === undefined`).
 - `@mui/internal-test-utils` also uses stock `dom-accessibility-api` (its `toHaveAccessibleName`
   chai matcher) in every mode; that dependency is not substituted.
-- **Peak RSS depends on Vitest's transform cache.** The figure is the largest single process.
-  With the cache warm that is a worker. With the cache empty (`--cold`, or the first run after
-  `--install` or `--latest`) it is the Vitest main process transforming upstream's files, which
-  is larger for the ctrl-dom modes, while jsdom's workers stay its largest process either way. A
-  baseline taken right after a pin bump therefore reads high for the ctrl-dom modes.
+- **Peak RSS** measures the largest single process. At `7e8f36d` the Number Field parser tests
+  exercise 982 locale configurations in one worker. Running just
+  `packages/react/src/number-field/utils/parse.test.ts` in ctrl-dom-full with `--cold` took
+  14.8 s and peaked at 1,304 MiB. The Vitest main process can also raise peak RSS when
+  transforming files with an empty cache.
 - **Shared workers**: the plugin refuses `sharedWorkers` without its Testing Library (stock
   `@testing-library/react` registers its cleanup for a worker's first file only), so
   `--shared-workers` applies to ctrl-dom-full with every shim; the other modes run as usual.

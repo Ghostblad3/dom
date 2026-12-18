@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/mui/base-ui.git",
   "branch": "master",
-  "commit": "00017914e6e1829d1141f1b5a2d55798087c5f50",
-  "pinnedAt": "2026-11-30",
+  "commit": "7e8f36dde5715304f1d8a7c93f4c4e4faf9f1a86",
+  "pinnedAt": "2026-12-16",
   "project": "@base-ui/react"
 }

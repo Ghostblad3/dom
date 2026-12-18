@@ -1,55 +1,106 @@
 {
   "base-ui": {
     "preset": "all",
-    "commit": "00017914e6e1829d1141f1b5a2d55798087c5f50",
+    "commit": "7e8f36dde5715304f1d8a7c93f4c4e4faf9f1a86",
+    "selection": "48e280dcdd62c28046be2013eb6eb79ff8da285d27a8fdfb061ce384ba4a7ddd",
     "modes": {
       "jsdom": {
-        "passed": 9728,
+        "passed": 12711,
         "failed": 0,
-        "skipped": 1687,
+        "skipped": 1899,
         "failing": [],
-        "wallMs": 60805,
-        "peakRssBytes": 372867072,
-        "jsdomVersion": "27.4.0",
+        "runtime": "Node.js 26.15.0",
+        "workers": 7,
+        "wallMs": 63665,
+        "wallSamples": [
+          63665,
+          62691,
+          69703
+        ],
+        "peakRssBytes": 1648279552,
+        "rssSamples": [
+          1462075392,
+          1648279552,
+          1653768192
+        ],
+        "unstable": [
+          "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using multiple detached triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger"
+        ],
+        "jsdomVersion": "31.0.1",
         "flaky": [],
-        "date": "2026-11-30"
+        "date": "2026-12-16"
       },
       "ctrl-dom": {
-        "passed": 9727,
+        "passed": 12710,
         "failed": 1,
-        "skipped": 1687,
+        "skipped": 1899,
         "failing": [
-          "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using contained triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger"
+          "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using multiple detached triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger"
         ],
-        "wallMs": 26211,
-        "peakRssBytes": 361906176,
+        "runtime": "Node.js 26.15.0",
+        "workers": 7,
+        "release": "@ctrl/dom built from 1084aa6a",
+        "wallMs": 34968,
+        "wallSamples": [
+          37181,
+          33188,
+          34968
+        ],
+        "peakRssBytes": 1517125632,
+        "rssSamples": [
+          1343340544,
+          1517125632,
+          1543012352
+        ],
+        "unstable": [
+          "packages/react/src/select/filter-root/SelectFilterRoot.test.tsx::<Select.FilterProvider><Select.Root/></Select.FilterProvider> keyboard relays ArrowDown on the open trigger to the input when `open` is controlled"
+        ],
         "flaky": [
           "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using contained triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger",
           "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using detached triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger",
           "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using multiple detached triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger",
           "packages/react/src/menu/filter-root/MenuFilterRoot.scoping.test.tsx::<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> does not extend to a plain submenu inside the filterable menu"
         ],
-        "date": "2026-11-30"
+        "date": "2026-12-16"
       },
       "ctrl-dom-full": {
-        "passed": 9727,
-        "failed": 1,
-        "skipped": 1687,
+        "passed": 12709,
+        "failed": 2,
+        "skipped": 1899,
         "failing": [
-          "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> popup tree membership knows its tree, node and parent from the first render, and registers its node under that id"
+          "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using contained triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger",
+          "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using multiple detached triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger"
         ],
-        "wallMs": 19941,
-        "peakRssBytes": 342900736,
+        "runtime": "Node.js 26.15.0",
+        "workers": 7,
+        "release": "@ctrl/dom built from 1084aa6a",
+        "wallMs": 31079,
+        "wallSamples": [
+          34462,
+          27727,
+          31079
+        ],
+        "peakRssBytes": 1569751040,
+        "rssSamples": [
+          1546158080,
+          1584414720,
+          1569751040
+        ],
+        "unstable": [
+          "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using contained triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger",
+          "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using detached triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger",
+          "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using multiple detached triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger"
+        ],
         "flaky": [
           "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using contained triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger",
           "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using detached triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger",
           "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> when using multiple detached triggers focus management with focusable elements between the trigger and the popup closes and moves focus before the trigger when tabbing backward from the focused trigger",
           "packages/react/src/popover/root/PopoverRoot.test.tsx::<Popover.Root /> popup tree membership knows its tree, node and parent from the first render, and registers its node under that id"
         ],
-        "date": "2026-11-30"
+        "date": "2026-12-16"
       }
     },
-    "date": "2026-11-30"
+    "date": "2026-12-16"
   },
   "radix": {
     "preset": "all",
